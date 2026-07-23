@@ -1,0 +1,60 @@
+# agent-skills
+
+个人 opencode / coding-agent skill 集合，通过 [`skills`](https://skills.sh) CLI 跨设备安装与同步。
+
+## 安装
+
+### 全局安装（个人跨设备共享）
+
+```bash
+npx skills add git@gitcode.com:phyloong/agent-skills.git -g -a opencode -y
+```
+
+只装到 opencode；如要多 agent 同步（cursor / codex / claude-code 等），把 `-a opencode` 换成 `-a opencode cursor codex` 或 `-a '*'`。
+
+### 项目级安装（团队共享，落 `skills-lock.json`）
+
+在目标项目根目录执行：
+
+```bash
+npx skills add git@gitcode.com:phyloong/agent-skills.git
+```
+
+新设备 / CI 复现同一组 skill：
+
+```bash
+npx skills experimental_install
+```
+
+## 更新（同步最新版）
+
+```bash
+npx skills update -g     # 全局
+npx skills update        # 项目级
+```
+
+`npx skills` 默认用 symlink 安装，单一 canonical 副本，update 后自动生效，无需重新安装。
+
+## 结构约定
+
+```
+skills/
+  <name>/
+    SKILL.md            # 文件名固定全大写
+```
+
+- 一个 skill 一个目录，目录名 == frontmatter `name`（小写、连字符分隔，1–64 字符）
+- frontmatter 必填 `name` 和 `description`；可选 `license` / `compatibility` / `metadata`
+- 多语言/多平台内容写在同一个 `SKILL.md` 内
+
+## 新建 skill
+
+```bash
+npx skills init my-skill          # 生成 skills/my-skill/SKILL.md 骨架
+```
+
+或复制现有 skill 目录改名后改 frontmatter 和正文。
+
+## 已收录
+
+- **cangjie-build** — 鸿蒙 ArkTS + 仓颉（Cangjie）混编工程的构建方法论：识别、互操作契约、配置、构建任务链、签名、装机、排错、环境变量解析。
