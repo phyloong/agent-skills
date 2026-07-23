@@ -9,6 +9,12 @@ description: Build methodology for HarmonyOS apps that contain Cangjie (仓颉) 
 
 ---
 
+## Agent 依赖
+
+本 skill 设计为由 **DevEco Code agent** 加载并执行，依赖其提供的专用工具：`build_project`（构建）、`start_app`（装机运行）、`hdc_log`（设备/日志）、`arkts_check`（ArkTS 快检）、`arkts_knowledge_search`（官方 API 查询）。在缺乏这些工具的环境（普通终端、无 agent 的 IDE）中方法论仍适用，但需用等价的 `hvigorw` / `hdc` / `cjc` 命令替代专用工具，可复现性降低。
+
+---
+
 ## 1. 识别：判断是不是仓颉混编工程
 
 开工前扫三处信号，命中即按本 skill 流程处理：
@@ -270,7 +276,7 @@ hdc shell aa start -b <bundleName> -a <EntryAbility>
 |---|---|---|
 | `DEVECO_HOME` | DevEco 安装根，hvigor 据此定位 `tools/hvigor`、`tools/node` | Win: `C:\Program Files\Huawei\DevEco Studio`；macOS: `/Applications/DevEco Studio.app`；Linux: 安装时选定目录（如 `/opt/deveco-studio`） |
 | `DEVECO_SDK_HOME` | HarmonyOS/OpenHarmony SDK 根，含 hdc、sysroot、ArkTS 编译器、native 头/库 | `<DEVECO_HOME>/sdk/default`（三平台相对结构一致） |
-| `DEVECO_CANGJIE_PATH` | ★ 仓颉工具链根（cjc 编译器、仓颉标准库），`CompileCangjie` 据此找 cjc | Win: `C:\Users\<user>\.cangjie-sdk\<ver>\cangjie`；macOS/Linux: `~/.cangjie-sdk/<ver>/cangjie` |
+| `DEVECO_CANGJIE_PATH` | ★ 仓颉工具链根（cjc 编译器、仓颉标准库），`CompileCangjie` 据此找 cjc | Win: `${env:USERPROFILE}\.cangjie-sdk\<ver>\cangjie`；macOS/Linux: `~/.cangjie-sdk/<ver>/cangjie` |
 | `JAVA_HOME` | JDK（**仅签名阶段需要**，`hap-sign-tool.jar` 是 Java JAR；非必需，见下） | 任意 JDK 21+；或用 DevEco 自带 JBR |
 
 另有 `DEVECO`（=`1`）、`DEVECO_PROCESS_ROLE`、`DEVECO_PID`、`DEVECO_RUN_ID` 是会话标识，构建链路本身不读。**真正必需的是前 3 个**（`DEVECO_HOME` / `DEVECO_SDK_HOME` / `DEVECO_CANGJIE_PATH`）；`JAVA_HOME` 仅签名阶段需要，可由 PATH 上的 `java` 或 DevEco 自带 JBR 替代。
@@ -304,7 +310,7 @@ DevEco 通常会把 SDK 路径写进 `local.properties`，但实测可能只有�
 ```powershell
 $env:DEVECO_HOME         = "C:\Program Files\Huawei\DevEco Studio"
 $env:DEVECO_SDK_HOME     = "$env:DEVECO_HOME\sdk\default"
-$env:DEVECO_CANGJIE_PATH = "C:\Users\<user>\.cangjie-sdk\6.1\cangjie"
+$env:DEVECO_CANGJIE_PATH = "$env:USERPROFILE\.cangjie-sdk\6.1\cangjie"
 ```
 
 **bash / zsh（Linux / macOS）**：
