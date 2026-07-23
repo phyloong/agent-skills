@@ -58,3 +58,4 @@ npx skills init my-skill          # 生成 skills/my-skill/SKILL.md 骨架
 ## 已收录
 
 - **cangjie-build** — 鸿蒙 ArkTS + 仓颉（Cangjie）混编工程的构建方法论：识别、互操作契约、配置、构建任务链、签名、装机、排错、环境变量解析。
+- **gitcode-pr-review** — GitCode 平台 Pull Request 自动化代码审查：获取 PR 信息、安全/质量审查、行级评论发布（需 GitCode Token）。*镜像自 `openCsiTool/openCsiToolSkills` 仓库 `skills/86` 变体（上游在 Windows 上因含反斜杠文件名无法整仓 checkout，此处为干净镜像）。*
