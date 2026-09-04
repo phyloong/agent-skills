@@ -1,0 +1,57 @@
+# AGENTS.md
+
+Guidance for coding agents (Claude Code, OpenCode, etc.) working in this repository.
+
+This is a personal collection of coding-agent skills, distributed via the [`skills`](https://skills.sh) CLI. There is no build, lint, or test pipeline for the repo itself — the artifacts are the skill documents. Correctness of structure and conventions matters more than tooling.
+
+## Commit messages
+
+Commit messages must follow the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/).
+
+## Repository purpose and structure
+
+```
+skills/
+  <name>/
+    SKILL.md            # exactly this casing (all caps)
+```
+
+- One skill per directory; the directory name must equal the frontmatter `name` (lowercase, hyphen-separated, 1–64 chars).
+- `SKILL.md` frontmatter requires `name` and `description`; optional `license`, `compatibility`, `metadata`.
+- Supporting content lives in subdirectories (`references/`, `scripts/`, `<topic>/README.md`), referenced by relative path from `SKILL.md`.
+- `.skills-cache/` is an npx-skills cache, not source of truth — never edit it.
+
+### Existing skills
+
+- **cangjie-build** — build methodology for HarmonyOS ArkTS + Cangjie mixed projects (identify, interop contract, config, build chain, signing, install, troubleshooting).
+- **cangjie-arkts-e2e** — feature spike / pilot / 方案穿刺 end-to-end verification for Cangjie↔ArkTS interop (code organization, contract alignment, verify loop).
+- **gitcode-pr-review** — GitCode PR automated review: fetch PR, security/quality review, publish inline comments (requires GitCode token). Includes Python scripts in `scripts/`.
+- **cangjie-lang-features** — Cangjie language feature docs, 29 topic READMEs indexed from its `SKILL.md`.
+- **deveco-harmonyos** — authoritative Q&A channel for HarmonyOS/ArkTS app development: delegates questions to the local deveco agent (`deveco run` CLI), with env-var injection, NDJSON text filtering (`scripts/deveco_text_filter.py`), credibility assessment, and fallback strategy.
+
+Two of these (gitcode-pr-review, cangjie-lang-features) are clean mirrors from the `openCsiTool/openCsiToolSkills` repo (skills/86 and skills/124). Upstream could not be checked out whole on Windows due to backslash filenames; avoid gratuitous divergence from upstream.
+
+## Creating or editing a skill
+
+- New skill: `npx skills init my-skill` (generates `skills/my-skill/SKILL.md` skeleton), or copy an existing skill directory and rename it plus its frontmatter.
+- Keep the `description` trigger-rich: list the file names, tool names, keywords (including Chinese triggers where relevant, e.g. 仓颉, 穿刺) that should cause the skill to load. Description is the routing mechanism — agents match on it.
+- Multi-language/multi-platform content goes in one `SKILL.md`, not separate files.
+- Skill content is methodology, not narrative: tables, checklists, code templates, decision rules. State what to verify (e.g. "compiler errors are the source of truth over docs") rather than generic advice.
+
+## Installation / sync commands (for the consumer side)
+
+```bash
+npx skills add git@gitcode.com:phyloong/agent-skills.git -g -a opencode -y   # global install
+npx skills add git@gitcode.com:phyloong/agent-skills.git                    # project-level (skills-lock.json)
+npx skills experimental_install                                             # reproduce from skills-lock.json (new device/CI)
+npx skills update -g                                                        # update global
+npx skills update                                                           # update project-level
+```
+
+Installs are symlinks to a canonical copy, so updates take effect without reinstalling.
+
+## Domain context (relevant when editing the Cangjie/ArkTS skills)
+
+- These skills are designed to be executed by the **DevEco Code agent** and reference its tools (`build_project`, `start_app`, `hdc_log`, `arkts_check`, `arkts_knowledge_search`). In plain terminals, their equivalent `hvigorw` / `hdc` / `cjc` commands apply but reproducibility is lower.
+- Core interop contract: package name (`index.cj` `package` == `cjpm.toml` `package.name` == `lib<package>.so`), export names (`JSModule.registerModule` keys == `Index.d.ts` declarations), and Cangjie function signature `(JSContext, JSCallInfo) -> JSValue` must all align.
+- Verification doctrine in these skills: compiler errors beat documentation; compiles ≠ runs (verify on device); falsification before confirmation.
