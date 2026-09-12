@@ -28,6 +28,7 @@ skills/
 - **gitcode-pr-review** — GitCode PR automated review: fetch PR, security/quality review, publish inline comments (requires GitCode token). Includes Python scripts in `scripts/`.
 - **cangjie-lang-features** — Cangjie language feature docs, 29 topic READMEs indexed from its `SKILL.md`.
 - **deveco-harmonyos** — authoritative Q&A channel for HarmonyOS/ArkTS app development: delegates questions to the local deveco agent (`deveco run` CLI), with env-var injection, NDJSON text filtering (`scripts/deveco_text_filter.py`), credibility assessment, and fallback strategy.
+- **cangjie-lib-analyzer** — deep analysis of a Cangjie library from a single project path: auto-discovers meta info (standalone cjpm projects and HarmonyOS mixed modules), orchestrates subagents, runs iterative red/blue adversarial review, and produces an evidence-traceable Markdown report (`references/` protocols + `scripts/scan_project.py`).
 
 Two of these (gitcode-pr-review, cangjie-lang-features) are clean mirrors from the `openCsiTool/openCsiToolSkills` repo (skills/86 and skills/124). Upstream could not be checked out whole on Windows due to backslash filenames; avoid gratuitous divergence from upstream.
 

@@ -62,3 +62,4 @@ npx skills init my-skill          # 生成 skills/my-skill/SKILL.md 骨架
 - **gitcode-pr-review** — GitCode 平台 Pull Request 自动化代码审查：获取 PR 信息、安全/质量审查、行级评论发布（需 GitCode Token）。*镜像自 `openCsiTool/openCsiToolSkills` 仓库 `skills/86` 变体（上游在 Windows 上因含反斜杠文件名无法整仓 checkout，此处为干净镜像）。*
 - **cangjie-lang-features** — 仓颉编程语言核心特性文档（基础概念、数据类型、class/struct/enum/interface/generic、collections、concurrency、macro、cffi、pattern_match、reflect/annotation 等 29 篇参考）。*镜像自 `openCsiTool/openCsiToolSkills` 仓库 `skills/124` 变体。*
 - **deveco-harmonyos** — HarmonyOS/ArkTS 应用开发问题的权威咨询通道：调用本机 deveco agent（`deveco run` CLI）获取权威答案，含环境变量注入、NDJSON 文本过滤、可信度评估与回退策略。
+- **cangjie-lib-analyzer** — 仓颉库深度分析：只需给定项目路径，自动探索元信息（覆盖独立 cjpm 工程与鸿蒙混编模块两种形态）、编排多子代理协作、迭代式红蓝对抗审查，产出证据可追溯的 Markdown 说明报告（用途、组织结构、公开类型、类型关系、底层能力）。
