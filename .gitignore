@@ -3,6 +3,16 @@
 Thumbs.db
 desktop.ini
 
+# Agent
+.agent/
+.claude/
+.opencode/
+.codebuddy/
+.workbuddy/
+
+.local/
+.cache/
+
 # Editors
 .vscode/
 .idea/
