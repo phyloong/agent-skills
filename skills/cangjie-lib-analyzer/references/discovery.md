@@ -73,6 +73,8 @@ Phase 0 按本清单扫描，产出 `<OUTPUT_PATH>/meta.json`（§9 schema）。
 - 顶层声明：`class`、`interface`、`struct`、`enum`、`extend`（扩展）、`type` 别名、`func`（顶层函数——库公开 API 的主体）、`let`/`var`/`const`（全局变量/常量）；executable 工程根包还有 `main` 入口。
 - 宏：定义必须在 `macro package` 声明的包中，且该包 cjpm.toml 有 `compile-option = "--compile-macro"`——这是识别宏包的最可靠信号。源码中的 `@Xxx` 需区分宏调用（`@MacroName`）与注解（`@Test`、`@Bench`、`@C`、`@OverflowWrapping`、自定义 `@Annotation`）。
 - 测试：`*_test.cj`（与被测文件同目录并列，cjpm test 约定）为主信号，辅以 `@Test`/`@Bench`/`@Configure` 标注和 `tests/` 目录。
+- **`macros/` 与 `unittest/` 目录**：多见于 `std` 一类官方库——`macros/` 内是宏包（常带自己的 `cjpm.toml`、`[workspace]` 成员），`unittest/` 是测试支撑。切分考古员时按包切，不按目录名想当然。
+- **`ohos.*` 平台包**：常见形态是独立 `cjpm.toml` 工程再作为依赖被引入，源码树内可能根本没有 `ohos.*` 的实现。源码里搜不到不等于不存在——记入 `scan_warnings`，交底层能力侦探从依赖/文档侧确认。
 
 ## 7. 探测公开入口
 
@@ -111,6 +113,8 @@ Phase 0 按本清单扫描，产出 `<OUTPUT_PATH>/meta.json`（§9 schema）。
   "deps": [],
   "build_system": "cjpm",
   "output_type": "",
+  "src_dir": "",
+  "cjpm_roots": [],
   "public_entry": "",
   "version_conflicts": [],
   "candidate_web_sources": [],
@@ -119,4 +123,6 @@ Phase 0 按本清单扫描，产出 `<OUTPUT_PATH>/meta.json`（§9 schema）。
 }
 ```
 
-字段语义：`source_roots` 为去重后的源码目录列表（按包/目录聚合），`source_files` 为 `.cj` 文件清单（供考古员切片）；`scan_warnings` 记录扫描截断、解析异常（存在即须人工/语义复核）。
+字段语义：`source_roots` 为去重后的源码目录列表（按包/目录聚合），`source_files` 为 `.cj` 文件清单（供考古员切片）；`cjpm_roots` 为全部含 `cjpm.toml` 的目录（多 `cjpm.toml` 时供核对主根选择）；`src_dir` 为 `[package].src-dir` 原值（缺省空，实际源码根是 `<root>/src`）；`scanned_at` 为 ISO 8601 UTC。`scan_warnings` 记录扫描截断、解析异常（存在即须人工/语义复核）。
+
+**脚本只负责机械扫描，不负责判定**：`project_form` 仅按 `build-profile.json5` + `src/main/cangjie` 两个信号初始判定，识别不准时由主 Agent 按 §0 的语义信号修正（如实测的鸿蒙工程把这些放在模块子目录、或 `cjpm.toml` 位于工作区根而真实模块在 members 中）。

@@ -7,6 +7,17 @@ description: 深度分析仓颉（Cangjie）库/项目并生成可审计的详�
 
 深度分析一个仓颉库，产出**可审计、可追溯**的详细说明文档。输入压缩为一个路径，其余全部自动探索；多子代理协作，迭代式对抗审查，所有结论落到证据。
 
+**本 skill 只定义领域特有部分**（仓颉工程探测、证据等级 A–F 与卡片格式、报告骨架、角色清单）。编排机制不在此重述，一律复用 `subagent-orchestration`：
+
+| 编排关注点 | 权威定义处（派发任务书时须全文内联） |
+|---|---|
+| 任务书骨架、自足性要求、角色指令要点 | `subagent-orchestration/references/prompt-templates.md` |
+| 红蓝轮次流程、P0/P1/P2 分级、**收敛判定表**、escalate | `subagent-orchestration/references/review-protocol.md` |
+| 派发自检、偏离/互踩/缺件/僵局的处置 | `subagent-orchestration/references/failure-modes.md` |
+| 模型档位与升降规则 | `subagent-orchestration/SKILL.md` 的「模型路由」章 |
+
+两套分级轴不同，不得混用：本 skill 用**证据等级 A–F**（唯一权威定义在 [references/evidence-protocol.md](references/evidence-protocol.md)），编排器用**问题严重度 P0/P1/P2**。报告正文引用证据用 `[E##]`，审查清单用 `R<N>-Q<##>`。
+
 ## 输入契约
 
 | 参数 | 必需 | 说明 |
@@ -52,7 +63,7 @@ description: 深度分析仓颉（Cangjie）库/项目并生成可审计的详�
 
 ### Phase 4 — 迭代对抗审查
 
-按 [references/red-blue-team.md](references/red-blue-team.md) 循环：红队独立审查 → 蓝队逐条修复补证（原地更新 `draft.md`）→ 证据审计抽查 → 收敛判定。收敛条件全部满足才停（P0=0 且 P1=0、每个公开类型有 A/B 级证据、类型关系有源码引用、底层能力明确到包/API、无未标注推断）。达到 `MAX_ROUNDS` 仍未收敛 → 写入"未决问题"，不硬编。
+按 [references/red-blue-team.md](references/red-blue-team.md) 循环（轮次流程、P0/P1/P2 分级与**收敛判定表**复用 `subagent-orchestration/references/review-protocol.md`，此处不另立判据）：红队独立审查 → 蓝队逐条修复补证（原地更新 `draft.md`）→ 证据审计抽查 → 按收敛判定表逐项核对。达到 `MAX_ROUNDS` 仍未收敛 → 按编排器的 escalate 流程处置（冻结下游、呈报未决问题与选项），并把剩余问题写入 `final.md` 的"未决问题"章节，不硬编。
 
 ### Phase 5 — 最终输出
 
@@ -65,9 +76,11 @@ description: 深度分析仓颉（Cangjie）库/项目并生成可审计的详�
 3. **严禁编造** API、类型、关系、底层依赖、URL。
 4. 网络资料必须记录 URL + 访问日期 + 对应版本/commit；优先官方文档、官方仓库、release note。**网络不可用**：跳过网络研究员，仅能由 D/E 级支撑的结论标 `[待验证]`，在 `scope.md` 与 `final.md` 未决问题中记录"网络受限"，不得编造 URL 或访问日期。
 5. 公开 API 优先；私有 API 仅在解释内部机制时提及并明确标记。
-6. 只读分析：除 `<OUTPUT_PATH>/` 外不得写任何文件，不修改被分析项目源码；运行构建/测试前先说明命令与风险，环境不可用则不臆造结果。
-7. 输出中文，API/类型/包名保留原文。
-8. 最终报告必须区分：事实、推断、未知、建议。
+8. **只读分析**：除 `<OUTPUT_PATH>/` 与主控自己的留痕目录外不得写任何文件，不修改被分析项目源码；**子代理一律不写文件**——其产物（证据卡片、问题清单、处置记录）以文本返回，由主 Agent 落盘，避免多个并行子代理争抢同一文件。运行构建/测试前先说明命令与风险，环境不可用则不臆造结果。
+9. 输出中文，API/类型/包名保留原文。
+10. 最终报告必须区分：事实、推断、未知、建议。
+11. **路径分隔符统一用 `/`**（即使在 Windows 上）：meta.json、报告正文、任务书里的路径一律正斜杠，保证跨平台可读与 `grep` 可用。
+12. **与 subagent-orchestration 的关系**：本 skill 是领域实例（仓颉库分析），`subagent-orchestration` 是通用编排器。两者的分级轴不同——本 skill 用证据等级 A–F（唯一定义在 evidence-protocol.md），编排器用问题严重度 P0/P1/P2；不要混用。编排器有、本 skill 未覆盖的通用环节（项目约束档案、模型档位路由、失败模式处置）按需参考，但不强制引入，避免本 skill 的结构随之漂移。
 
 ## 大库分批
 
@@ -94,14 +107,11 @@ description: 深度分析仓颉（Cangjie）库/项目并生成可审计的详�
 
 ## Subagent 平台适配
 
-- **Claude Code 等具备子代理机制的平台**：主 Agent 用 Agent/Task 工具派发，每个子代理一份任务书 prompt；红队/蓝队必须是独立子代理，禁止复用写稿上下文。
-- **DevEco Code agent 等无子代理机制的平台**：按下方降级模式执行。
-- **任务书自足性**：实例化任务书时，必须把 `evidence-protocol.md` 的等级表与卡片格式**全文内联**进 prompt（或替换为绝对路径）；不要给子代理留 `references/...` 相对路径引用——子代理不知道本 skill 的安装目录。
-- 所有中间产物落盘（文件驱动），不依赖聊天记忆。
+平台适配、降级模式、任务书自足性的通用规则见 `subagent-orchestration/SKILL.md`「平台适配」章与 `subagent-orchestration/references/prompt-templates.md`。本领域的要点：
 
-## 单 Agent 降级模式
-
-每个角色用**全新上下文**依次执行任务书（新对话或清空上下文后加载任务书 + 相应落盘文件），产物全部落盘交接。红队尤其不能在写初稿的上下文里执行，否则会顺着初稿思路走，失去对抗性。
+- 有 subagent 机制时按编排器逻辑派发；红队/蓝队必须是独立子代理，禁止复用写稿上下文；模型档位按编排器「模型路由」章选定。
+- **任务书自足性**：必须把 `evidence-protocol.md` 的等级表与卡片格式**全文内联**进 prompt（或替换为绝对路径）。同理，引用的编排器协议要点（收敛判定表、分级定义）也要内联 —— 不要只写"见 subagent-orchestration"，子代理找不到那个目录。
+- 所有中间产物落盘（文件驱动），不依赖聊天记忆。子代理不写文件，以文本返回由主 Agent 落盘。
 
 ## 启动指令
 

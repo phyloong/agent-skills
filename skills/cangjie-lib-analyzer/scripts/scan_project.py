@@ -75,42 +75,60 @@ def parse_cjpm(p, warnings):
     }
 
     deps = []
-    in_deps = False
-    depth = 0  # 多行 inline table 内的行不算新依赖
+    seen = set()
+    current = None      # 上一个被认定为依赖名的键
     for line in text.splitlines():
-        if depth > 0:
-            depth += line.count("{") - line.count("}")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
-        if re.match(r"^\s*\[dependencies\]", line):
-            in_deps = True
+        # 表头/数组表头：命中 [dependencies]/[dev-dependencies]/[test-dependencies] 才展开依赖表。
+        # 该表以"遇到下一个表头"为界，因此 [target.*.bin-dependencies] 等不会污染 deps。
+        if stripped.startswith("["):
+            current = None
+            name = re.match(r"^\s*\[([^\]]+)\]", stripped)
+            current = name.group(1).strip() if (
+                name and name.group(1).strip() in
+                ("dependencies", "dev-dependencies", "test-dependencies")
+            ) else None
             continue
-        if in_deps and line.strip().startswith("["):
-            in_deps = False
-        if not in_deps:
+        if current is None:
             continue
+        # 依赖名行：key = value 且 key 不是 inline table 内部的值键
         m = re.match(r"^\s*([\w-]+)\s*=", line)
-        if m:
-            if m.group(1).lower() in DEP_VALUE_KEYS:
-                continue  # 上一个依赖的 inline table 续行
-            deps.append(m.group(1))
-            depth = line.count("{") - line.count("}")
+        if not m:
+            continue
+        key = m.group(1)
+        if key.lower() in DEP_VALUE_KEYS:
+            continue
+        if key not in seen:
+            seen.add(key)
+            deps.append(key)
     meta["deps"] = deps
 
-    if not meta.get("name"):
+    if not meta.get("lib_name"):
         warnings.append(f"{p}: [package].name 未解析到（可能为 [workspace] 根）")
     return meta
 
 
+def relative_posix(path, root):
+    """相对路径并统一为正斜杠：Windows 上 os.path 产出反斜杠，
+    下游（windows-relative 收集、rel_dir 目录匹配）靠前缀比较，混用会静默失配。"""
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
 def collect(root, predicate, limit, warnings, label):
-    """按谓词收集文件；目录命中（examples/ 等）整目录计入。"""
+    """按谓词收集文件；目录命中（examples/ 等）整目录计入。路径一律正斜杠。"""
     out, truncated = [], False
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in EXCLUDE]
-        rel_dir = Path(dirpath).relative_to(root).as_posix()
+        rel_dir = relative_posix(dirpath, root)
         dir_hit = predicate(rel_dir + "/")
         for f in filenames:
             if dir_hit or predicate(f):
-                out.append(str(Path(dirpath) / f))
+                out.append(relative_posix(Path(dirpath) / f, root))
                 if len(out) >= limit:
                     truncated = True
                     break
@@ -138,9 +156,14 @@ def main():
     warnings = []
     roots = find_roots(project)
     if not roots:
+        # 无 cjpm.toml：回退用传入路径本身（可能是裸 src/ 目录），并如实告警——
+        # 静默回退会让 meta.json 看起来像正常产出，掩盖"根本没找到工程"。
         roots = [str(project)]
+        warnings.append(f"{project}: 未找到 cjpm.toml，已按裸目录回退，build_system=unknown，须人工确认工程根")
 
-    # 多 cjpm.toml：优先最深的作为主根（工作区根是 [workspace] 表），全量保留
+    # 多 cjpm.toml：优先最深的作为主根（工作区根是 [workspace] 表），全量保留。
+    # 深者优先的已知偏差：若工作区根 cjpm.toml 与浅层成员模块同时存在，主根会落在成员模块上——
+    # cjpm_roots 全量保留供主 Agent 复核并按 discovery.md §1 修正。
     roots.sort(key=lambda p: p.count(os.sep), reverse=True)
     root = Path(roots[0])
     if len(roots) > 1:
@@ -153,7 +176,9 @@ def main():
         "commit": run(["git", "rev-parse", "HEAD"], root),
         "tag": run(["git", "describe", "--tags", "--always"], root),
         "cangjie_version": "",
-        "repo_url": run(["git", "config", "--get", "remote.origin.url"], root),
+        # remote 从根目录取可能为空（.git 在上层）→ 逐级向上重试，避免漏掉仓库地址
+        "repo_url": run(["git", "config", "--get", "remote.origin.url"], root)
+        or run(["git", "config", "--get", "remote.origin.url"], project),
         "license": "",
         "project_root": str(root),
         "project_form": "standalone",
@@ -187,7 +212,7 @@ def main():
     src_dir = meta.get("src_dir") or "src"
     src_root = root / src_dir
     if src_root.is_dir():
-        meta["source_roots"] = sorted({str(f.parent) for f in src_root.rglob("*.cj")})
+        meta["source_roots"] = sorted({relative_posix(f.parent, root) for f in src_root.rglob("*.cj")})
 
     meta["source_files"] = collect(root, lambda n: n.endswith(".cj"), 500, warnings, "source_files")
     meta["doc_paths"] = collect(root, lambda n: bool(re.search(r"(readme|changelog|release)|\.md$", n, re.I)),
