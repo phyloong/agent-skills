@@ -167,8 +167,10 @@ def main():
     roots.sort(key=lambda p: p.count(os.sep), reverse=True)
     root = Path(roots[0])
     if len(roots) > 1:
-        warnings.append(f"发现 {len(roots)} 个 cjpm.toml，主根取 {root}，全部根：{roots}")
-
+        warnings.append(
+            f"发现 {len(roots)} 个 cjpm.toml，主根取 {root.as_posix()}，"
+            f"全部根：{[Path(p).as_posix() for p in roots]}"
+        )
     cjpm = root / "cjpm.toml"
     meta = {
         "lib_name": "",
@@ -180,9 +182,9 @@ def main():
         "repo_url": run(["git", "config", "--get", "remote.origin.url"], root)
         or run(["git", "config", "--get", "remote.origin.url"], project),
         "license": "",
-        "project_root": str(root),
+        "project_root": root.as_posix(),
         "project_form": "standalone",
-        "cjpm_roots": roots,
+        "cjpm_roots": [Path(p).as_posix() for p in roots],
         "source_roots": [],
         "source_files": [],
         "doc_paths": [],
