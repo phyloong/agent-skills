@@ -1,6 +1,6 @@
 ---
 name: subagent-orchestration
-description: 目标驱动的多子代理协作编排器。当用户设定一个目标并要求 Agent 编排 subagents 协作完成时使用：规划 agent 拆分子任务并按依赖关系排序（DAG），调研/开发/测试 agent 分角色执行，每步结果经红蓝对抗迭代审查，验收 agent 门禁裁决通过后才放行有依赖的下一步（可并行子任务不等待），每个 subagent 按子任务性质与难度路由模型档位，任务书基于项目约束定制化生成，全过程在工作区 .local 或 .cache 目录下按子任务留痕。Triggers - 编排子代理, 子代理协作, 多代理协作, 多agent协作, 任务编排, 拆分任务, 依赖排序, 并行子任务, 红蓝对抗, 对抗式审查, 迭代审查, 验收门禁, subagent orchestration, multi-agent collaboration, goal decomposition, task DAG, adversarial review, red-blue team, plan and execute, orchestrate subagents.
+description: 编排 subagents 协作完成目标：拆任务 DAG、并行派发、红蓝对抗审查、验收门禁放行、模型档位路由、全程留痕。当用户要求编排/拆分任务/多代理协作/多 agent 协作/对抗式审查/并行子任务，或希望用多个子代理执行一个复杂目标时使用。编排 subagent orchestration, multi-agent collaboration, task DAG, adversarial review, plan and execute.
 ---
 
 # Subagent Orchestration
@@ -159,6 +159,7 @@ Acceptor（新实例）对照 GOAL 做端到端验收：全部子任务 accepted
 7. **文件驱动**：一切状态与中间产物落盘，不依赖聊天记忆。派发前读盘、执行后写盘；审查轮开始前 `brief.md` 与 `result.md` 必须已存在。
 8. **如实传播失败**：failed/blocked 传播给下游并记录；escalate 是"呈报选项等决策"，不是静默放弃。
 9. **越界即不完成**：子代理改动 write-scope 之外的文件，一律不进入红蓝与验收，按 failure-modes.md 的 B 段处置。
+10. **对抗审查不接受"软性完成"**：进入验收前必须通过[落盘门禁自检](references/enforcement.md)（brief/result/red/blue 齐备且非空、红队清单有编号问题或逐维度检查记录）。审查文件必须来自独立子代理的返回内容，主控只做搬运 —— 主控自己写红队清单等于消灭对抗性。缺件即回退上一步，不得跳过。
 
 ## 平台适配
 
@@ -169,3 +170,18 @@ Acceptor（新实例）对照 GOAL 做端到端验收：全部子任务 accepted
 ## 启动指令
 
 收到 GOAL 后直接进入 Phase 0；Phase 1 完成后输出执行计划摘要（编排表 + 波次 + 模型分配）并立即开始派发，不等待确认。仅在 GOAL 不可拆分地模糊、或触发 escalate 时打扰用户。
+
+**首次输出必须包含模式声明**（用户据此对账 skill 是否真的生效）：
+
+```text
+编排模式：已启用（角色/门禁/留痕）；对抗审查：红队每轮必备
+```
+
+若用户没看到这行，说明 skill 未真正加载 —— 提示用户显式点名（`/subagent-orchestration` 或"用 subagent-orchestration 跑这个目标"）。
+
+## 本 skill 被加载的可靠性
+
+skill 的自动触发**不可靠**：Claude Code 在 skill listing 超出预算（上下文窗口的 1%）时会从最少使用的开始丢弃 `description`，关键词一丢就不再匹配。因此：
+
+- 需要编排时**显式点名**（见 [references/enforcement.md](references/enforcement.md) §2）。
+- 不要假设"写了规则就会被执行"—— 对抗审查的强制性靠 **落盘门禁自检**（enforcement.md §3）兜底，而不是靠文档里的措辞。

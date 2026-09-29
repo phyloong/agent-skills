@@ -1,6 +1,6 @@
 ---
 name: cangjie-lib-analyzer
-description: 深度分析仓颉（Cangjie）库/项目并生成可审计的详细说明文档。当用户提供仓颉项目或库的路径、要求分析某个 .cj 库/包时使用：产出库用途、组织结构、公开类型清单、类型关系图、底层能力依赖等，自动探索源码/文档/网络资料，多子代理协作 + 迭代式对抗审查（红队/蓝队），输出证据可追溯的 Markdown 报告。覆盖独立仓颉工程（cjpm.toml + src/）与鸿蒙混编模块（src/main/cangjie/、cangjieOptions、lib<name>.so）两种形态。Triggers - 仓颉, Cangjie, .cj, cjpm.toml, cjc, 库分析, 库说明, 分析这个库, 分析项目, 库的用途, 公开类型, 类型关系, 底层能力, lib-analyzer.
+description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯的 Markdown 说明文档，覆盖独立 cjpm 工程与鸿蒙混编模块。当用户给出仓颉项目/库路径、要求分析某个 .cj 库或包、问库的用途/组织结构/公开类型/类型关系/底层能力时使用。Triggers 仓颉, Cangjie, .cj, cjpm.toml, cjc, 库分析, 库说明, 分析这个库, 分析项目, 公开类型, 类型关系, 底层能力.
 ---
 
 # Cangjie Lib Analyzer

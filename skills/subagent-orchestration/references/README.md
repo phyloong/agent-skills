@@ -15,6 +15,7 @@
 | [prompt-templates.md](prompt-templates.md) | 子代理任务书骨架、自足性要求、各角色指令要点 | 在通用骨架上加领域字段，不重写骨架 |
 | [trace-format.md](trace-format.md) | run-id、目录结构、manifest/status schema、context-profile 必含章节 | 领域产物目录另立，不与留痕目录混淆 |
 | [failure-modes.md](failure-modes.md) | 派发自检、偏离/互踩/缺件/僵局的处置 | 直接引用，**不另写一套异常处置** |
+| [enforcement.md](enforcement.md) | 强制对抗审查的可靠性阶梯（显式口令 / 落盘门禁自检）、各 harness 的 hook 附录 | 引用 §2 §3；**不要**把 hook 写成硬依赖 |
 
 **编排 vs 领域的分界线**：凡是「换一个领域也成立」的内容属于本 skill（怎么派、怎么审、怎么收敛、怎么留痕、怎么止损）；凡是「只对某个领域成立」的内容属于领域 skill（读什么、产出什么格式、证据怎么分级、领域特有的探测清单）。
 

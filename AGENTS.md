@@ -37,6 +37,14 @@ Two of these (gitcode-pr-review, cangjie-lang-features) are clean mirrors from t
 
 `subagent-orchestration` is the generic engine; `cangjie-lib-analyzer` is a domain instance that consumes it. The split is: **anything true in another domain belongs to the engine** (how to dispatch, how to review adversarially, how to converge, how to leave a trace, how to stop loss); **anything true only in this domain belongs to the instance** (what to read, what structure to emit, how evidence is graded, domain-specific discovery checklists). When editing either skill, keep the engine free of domain artifacts and keep the instance free of orchestration restatements — a duplicated rule is a rule that will eventually contradict itself in one of the two copies.
 
+### Cross-harness constraint
+
+These skills are consumed by **Claude Code, opencode, codex and codebuddy**, not by one harness. Two consequences constrain every edit:
+
+**1. `description` budgets are the tightest common denominator.** opencode caps `description` at 1,024 characters and Claude Code drops descriptions entirely once the skill listing exceeds ~1% of the context window — starting with the least-used skills. Long descriptions are therefore a routing liability, not a routing aid. Keep them short (the current two are ~200 chars) and put the trigger vocabulary in the body, not in a trailing `Triggers -` dump.
+
+**2. Hooks must never become a hard dependency.** The three harnesses are mutually incompatible here: Claude Code declares shell hooks in `settings.json`/plugin `hooks/hooks.json`; codex CLI needs `codex_hooks = true` in `config.toml` and has no `SubagentStop`; opencode uses in-process TypeScript plugins (`.opencode/plugins/*.ts`) with no per-subagent event at all. A `hooks/` directory in this repo would work on exactly one harness while silently doing nothing on the others. Enforcement is therefore specified as a portable protocol in `subagent-orchestration/references/enforcement.md` — explicit invocation plus a written-artifact self-check that works everywhere — with per-harness hook snippets offered only as optional reinforcement.
+
 ## Creating or editing a skill
 
 - New skill: `npx skills init my-skill` (generates `skills/my-skill/SKILL.md` skeleton), or copy an existing skill directory and rename it plus its frontmatter.
