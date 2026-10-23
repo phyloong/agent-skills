@@ -11,8 +11,9 @@ description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯�
 
 | 编排关注点 | 权威定义处（派发任务书时须全文内联） |
 |---|---|
+| **编排档位与伸缩**（本项目固定 `full`，`概览` 模式对应 `standard`） | `subagent-orchestration/SKILL.md` 的 §0 判档 + `subagent-orchestration/references/scaling.md` |
 | 任务书骨架、自足性要求、角色指令要点 | `subagent-orchestration/references/prompt-templates.md` |
-| 红蓝轮次流程、P0/P1/P2 分级、**收敛判定表**、escalate | `subagent-orchestration/references/review-protocol.md` |
+| 红蓝轮次流程、P0/P1/P2 分级、**通用收敛判定表**、escalate | `subagent-orchestration/references/review-protocol.md` |
 | 派发自检、偏离/互踩/缺件/僵局的处置 | `subagent-orchestration/references/failure-modes.md` |
 | 模型档位与升降规则 | `subagent-orchestration/SKILL.md` 的「模型路由」章 |
 
@@ -24,8 +25,8 @@ description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯�
 |---|---|---|
 | `PROJECT_PATH` | 是 | 仓颉项目/库的本地路径（唯一必需输入） |
 | `OUTPUT_PATH` | 否 | 未给时默认为与 `PROJECT_PATH` 同级的 `<项目名>-analysis/` 目录（`<项目名>` = 规范化后 PROJECT_PATH 的末级目录名，即时可得；不用 cjpm.toml 的 lib_name——那要等 Phase 0 才能产出） |
-| `MAX_ROUNDS` | 否 | 对抗审查最大轮次，默认 3 |
-| `DEPTH` | 否 | `完整`（默认）：全量角色；`概览`：合并源码考古/关系建模/场景分析为更少子代理，跳过宏/扩展/内部机制深挖，MAX_ROUNDS 默认 2 |
+| `MAX_ROUNDS` | 否 | 对抗审查的整轮上限（一轮 = 审查 + 其后的修复），默认 3；验证命令重跑另有上限，不占用此预算 |
+| `DEPTH` | 否 | `完整`（默认）：全量角色，固定编排器的 `full` 档；`概览`：合并源码考古/关系建模/场景分析为更少子代理，跳过宏/扩展/内部机制深挖，对应编排器的 `standard` 档（单轮审查、MAX_ROUNDS 默认 2） |
 
 - `OUTPUT_PATH` 目录已存在（同一库重跑）→ 追加 `-<yyyymmdd-HHmm>` 后缀；父目录不可写 → 回退当前工作区并在 `scope.md` 记录。
 - `PROJECT_PATH` 未给：在当前工作区找含 `cjpm.toml` 的目录；多个候选列出请求确认；唯一则直接继续。
@@ -63,7 +64,7 @@ description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯�
 
 ### Phase 4 — 迭代对抗审查
 
-按 [references/red-blue-team.md](references/red-blue-team.md) 循环（轮次流程、P0/P1/P2 分级与**收敛判定表**复用 `subagent-orchestration/references/review-protocol.md`，此处不另立判据）：红队独立审查 → 蓝队逐条修复补证（原地更新 `draft.md`）→ 证据审计抽查 → 按收敛判定表逐项核对。达到 `MAX_ROUNDS` 仍未收敛 → 按编排器的 escalate 流程处置（冻结下游、呈报未决问题与选项），并把剩余问题写入 `final.md` 的"未决问题"章节，不硬编。
+按 [references/red-blue-team.md](references/red-blue-team.md) 循环（轮次流程、P0/P1/P2 分级与**通用收敛判定表**复用 `subagent-orchestration/references/review-protocol.md`；本领域在该表后追加第 5–7 行，见 red-blue-team.md「收敛附加条件」，两处合起来才完整）：红队独立审查 → 蓝队逐条修复补证（原地更新 `draft.md`）→ 证据审计抽查 → 按完整收敛表逐项核对。达到 `MAX_ROUNDS` 仍未收敛 → 按编排器的 escalate 流程处置（冻结下游、呈报未决问题与选项），并把剩余问题写入 `final.md` 的"未决问题"章节，不硬编。
 
 ### Phase 5 — 最终输出
 
@@ -109,6 +110,7 @@ description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯�
 
 平台适配、降级模式、任务书自足性的通用规则见 `subagent-orchestration/SKILL.md`「平台适配」章与 `subagent-orchestration/references/prompt-templates.md`。本领域的要点：
 
+- **宿主已有原生编排时交出调度**：若平台提供子代理派发/任务依赖图/状态化工作流（见 `subagent-orchestration/references/platform-native.md`），按编排器的"判据提供者"形态行事 —— 本 skill 只出角色清单、证据判据与任务书，不再自建 DAG、波次与状态机。
 - 有 subagent 机制时按编排器逻辑派发；红队/蓝队必须是独立子代理，禁止复用写稿上下文；模型档位按编排器「模型路由」章选定。
 - **任务书自足性**：必须把 `evidence-protocol.md` 的等级表与卡片格式**全文内联**进 prompt（或替换为绝对路径）。同理，引用的编排器协议要点（收敛判定表、分级定义）也要内联 —— 不要只写"见 subagent-orchestration"，子代理找不到那个目录。
 - 所有中间产物落盘（文件驱动），不依赖聊天记忆。子代理不写文件，以文本返回由主 Agent 落盘。
@@ -116,3 +118,12 @@ description: 深度分析仓颉（Cangjie）库/项目并生成证据可追溯�
 ## 启动指令
 
 收到 `PROJECT_PATH` 后直接进入 Phase 0；Phase 0 完成后立即输出执行计划与 meta.json 摘要并继续，不等待确认。若缺少关键输入（路径不存在/多个候选），只问一个最必要的问题。
+
+首次输出附一行档位声明（格式与编排器 §11 一致，便于用户对账）：
+
+```text
+编排档位：full（完整深度分析）
+理由：<本库的规模与并行切片数，一句话>
+```
+
+`DEPTH=概览` 时改为 `编排档位：standard（概览模式），理由：合并角色、跳过宏/扩展深挖`。
