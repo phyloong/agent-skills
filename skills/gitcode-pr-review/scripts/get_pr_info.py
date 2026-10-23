@@ -80,7 +80,8 @@ def get_pull_request(owner: str, repo: str, pr_number: int, access_token: str) -
         PRInfo 对象
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}"
-    params = {"access_token": access_token}
+    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
+    params = {"access_token": access_token} if access_token else None
 
     response = requests.get(url, params=params)
     response.raise_for_status()
@@ -98,12 +99,54 @@ def get_pull_request(owner: str, repo: str, pr_number: int, access_token: str) -
         head_sha=data.get("head", {}).get("sha", ""),
         base_branch=data.get("base", {}).get("ref", ""),
         base_sha=data.get("base", {}).get("sha", ""),
-        merged=data.get("merged", False),
+        merged=bool(data.get("merged") or data.get("merged_at")),
         merged_at=data.get("merged_at"),
         merged_by=data.get("merged_by", {}).get("login") if data.get("merged_by") else None,
         html_url=data.get("html_url", ""),
         labels=[label.get("name", "") for label in data.get("labels", [])],
         assignees=[a.get("login", "") for a in data.get("assignees", [])]
+    )
+
+
+def _normalize_file(item: Dict) -> PRFile:
+    """把 GitCode /pulls/{n}/files 的原始条目归一成 PRFile。
+
+    真实接口的形态（2026-10 实测）：
+      {"sha":..., "filename":..., "additions":..., "deletions":...,
+       "patch": {"diff": "...", "old_path": ..., "new_file": false,
+                 "renamed_file": false, "deleted_file": false, "too_large": false, ...}}
+
+    注意两点，原实现都踩了：
+      1. 没有 status 字段，新增/删除/重命名在 patch.new_file / renamed_file / deleted_file 里；
+      2. patch 是 dict 而不是 diff 字符串，直接 .split() 会 AttributeError。
+    """
+    raw_patch = item.get("patch")
+    meta: Dict = raw_patch if isinstance(raw_patch, dict) else {}
+
+    def flag(key: str) -> bool:
+        return bool(item.get(key) or meta.get(key))
+
+    if flag("new_file"):
+        status = "added"
+    elif flag("renamed_file"):
+        status = "renamed"
+    elif flag("deleted_file"):
+        status = "removed"
+    else:
+        status = item.get("status") or "modified"
+
+    if isinstance(raw_patch, dict):
+        diff = raw_patch.get("diff")
+    else:
+        diff = raw_patch
+
+    return PRFile(
+        filename=item.get("filename", ""),
+        status=status,
+        additions=item.get("additions", 0),
+        deletions=item.get("deletions", 0),
+        changes=item.get("changes", item.get("additions", 0) + item.get("deletions", 0)),
+        patch=diff,
     )
 
 
@@ -121,22 +164,14 @@ def get_pr_files(owner: str, repo: str, pr_number: int, access_token: str) -> Li
         PRFile 列表
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}/files"
-    params = {"access_token": access_token}
+    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
+    params = {"access_token": access_token} if access_token else None
 
     response = requests.get(url, params=params)
     response.raise_for_status()
     data = response.json()
 
-    files = []
-    for item in data:
-        files.append(PRFile(
-            filename=item.get("filename", ""),
-            status=item.get("status", ""),
-            additions=item.get("additions", 0),
-            deletions=item.get("deletions", 0),
-            changes=item.get("changes", 0),
-            patch=item.get("patch")
-        ))
+    files = [_normalize_file(item) for item in data]
 
     return files
 
@@ -155,7 +190,8 @@ def get_pr_commits(owner: str, repo: str, pr_number: int, access_token: str) -> 
         PRCommit 列表
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}/commits"
-    params = {"access_token": access_token}
+    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
+    params = {"access_token": access_token} if access_token else None
 
     response = requests.get(url, params=params)
     response.raise_for_status()
@@ -174,9 +210,28 @@ def get_pr_commits(owner: str, repo: str, pr_number: int, access_token: str) -> 
     return commits
 
 
+CHECKBOX_PREFIX = re.compile(r"^\s*(?:[-*+]\s+)?\[[ xX]\]")
+NOISE_MARKERS = ("请勿修改", "请在保存后点击")
+
+
+def _is_noise(line: str) -> bool:
+    """PR 模板里的复选框、表格、引用块、代码围栏、分隔线都不算修改点。"""
+    if line.startswith(("#", "|", ">", "<", "```", "~~~", "---", "***")):
+        return True
+    if CHECKBOX_PREFIX.match(line):
+        return True
+    return any(marker in line for marker in NOISE_MARKERS)
+
+
 def extract_modification_points(body: str) -> List[str]:
     """
     从 PR 描述中提取声称的修改点
+
+    原实现用宽松的列表匹配 + DOTALL，在真实 PR 上 8 条里有 7 条是噪声：
+      1. `-apc=N` 这类命令行参数被当成列表项（`-` 后不要求空白也能匹配）；
+      2. PR 模板的复选框 `[ ] 新增需求` / `[X] 问题修复` 全部被收进来；
+      3. 跨行贪婪匹配会把整段正文切碎，产出半句话。
+    现改为逐行判定：必须是行首列表项，且显式排除复选框/表格/引用等噪声。
 
     Args:
         body: PR 描述内容
@@ -188,35 +243,31 @@ def extract_modification_points(body: str) -> List[str]:
         return []
 
     points = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if len(line) < 8 or _is_noise(line):
+            continue
+        match = re.match(r"^[-*+]\s+(.+)$", line) or re.match(r"^\d+[.)]\s+(.+)$", line)
+        if not match:
+            continue
+        point = match.group(1).strip()
+        if len(point) >= 8 and point not in points:
+            points.append(point)
 
-    # 尝试匹配常见的修改描述格式
-    patterns = [
-        # 匹配 "- xxx" 或 "* xxx" 列表项
-        r"[-*]\s*(.+?)(?=\n[-*]|\n\n|\n##|$)",
-        # 匹配数字列表 "1. xxx"
-        r"\d+\.\s*(.+?)(?=\n\d+\.|\n\n|\n##|$)",
-        # 匹配 "修改了 xxx" 或 "修复了 xxx" 等描述
-        r"(?:修改|修复|新增|删除|更新|优化|重构)[了]?\s*(.+?)(?:\n|$)",
-    ]
+    if points:
+        return points[:10]
 
-    for pattern in patterns:
-        matches = re.findall(pattern, body, re.MULTILINE | re.DOTALL)
-        for match in matches:
-            point = match.strip()
-            if point and len(point) > 5 and point not in points:
-                points.append(point)
+    # 没有列表项时退回按行扫描，只保留包含改写动词的自由文本
+    keywords = ("修改", "修复", "新增", "删除", "更新", "优化", "重构",
+                "fix", "add", "update", "remove", "change")
+    for raw in body.splitlines():
+        line = raw.strip()
+        if len(line) < 12 or _is_noise(line):
+            continue
+        if any(kw in line for kw in keywords):
+            points.append(line)
 
-    # 如果没有匹配到，尝试按行分割
-    if not points:
-        lines = body.split("\n")
-        for line in lines:
-            line = line.strip()
-            # 过滤掉太短或明显不是修改描述的行
-            if len(line) > 10 and not line.startswith("#") and not line.startswith("```"):
-                if any(kw in line for kw in ["修改", "修复", "新增", "删除", "更新", "优化", "fix", "add", "update", "remove", "change"]):
-                    points.append(line)
-
-    return points[:10]  # 最多返回 10 个修改点
+    return points[:10]
 
 
 def print_pr_basic_info(pr_info: PRInfo):
@@ -452,12 +503,8 @@ def main():
     pr_number = args.pr_number or os.environ.get("PR_NUMBER")
 
     if not access_token:
-        print("错误: 需要提供 GitCode access_token")
-        print("\n使用方法:")
-        print("  1. 作为参数: python get_pr_info.py <token> <owner> <repo> <pr_number>")
-        print("  2. 设置环境变量: export GITCODE_ACCESS_TOKEN=your_token")
-        print("\n获取 token: https://gitcode.com/-/profile/personal_access_tokens")
-        sys.exit(1)
+        # 公开仓库匿名可读，只是无法访问私有仓库；不阻断只读流程
+        print("提示: 未提供 access_token，将以匿名方式访问（仅适用于公开仓库）")
 
     if not all([owner, repo, pr_number]):
         print("错误: 需要提供 owner, repo 和 pr_number")

@@ -1,7 +1,7 @@
 ---
 name: gitcode-pr-review
 version: 1.2.0
-description: GitCode 平台 Pull Request 自动化代码审查技能。当用户提供 GitCode PR URL 或提到"审查 GitCode PR"、"GitCode 代码评审"时触发。支持自动获取 PR 信息、执行安全/质量审查、发布行级评论到 GitCode。必须提供 GitCode Token。
+description: GitCode 平台 Pull Request 自动化代码审查技能。当用户提供 GitCode PR URL 或提到"审查 GitCode PR"、"GitCode 代码评审"时触发。支持自动获取 PR 信息、执行安全/质量审查、发布行级评论到 GitCode。只读审查与 --dry-run 无需 Token，仅发布评论时需要。
 ---
 
 # GitCode PR Review
@@ -100,12 +100,15 @@ git -C "$REPO_DIR" checkout review-<PR编号>
 # 方法 1：通过 API（推荐）
 python3 <技能目录>/scripts/get_pr_info.py <Token> <owner> <repo> <PR编号> --files
 
-# 方法 2：merge-base
-git -C "$REPO_DIR" diff $(git -C "$REPO_DIR" merge-base origin/dev review-<PR编号>) review-<PR编号> --stat
+# 方法 2：merge-base —— 必须先更新 base 分支，否则合并基会退化成本地分支尖端
+git -C "$REPO_DIR" fetch <仓库地址> <base分支>:refs/remotes/origin/<base分支>
+git -C "$REPO_DIR" diff $(git -C "$REPO_DIR" merge-base origin/<base分支> review-<PR编号>) review-<PR编号> --stat
 
 # 方法 3：查看 commits
-git -C "$REPO_DIR" log origin/dev..review-<PR编号> --oneline
+git -C "$REPO_DIR" log origin/<base分支>..review-<PR编号> --oneline
 ```
+
+> **实测坑**：本地 base 分支过期时，`merge-base` 会等于本地 base 尖端，`git diff` 退化成"全部累积差异"。实测某 PR 真实变更是 1 文件 +35 行，但过期 base 上算出来是 4.5MB、上百个文件。**先用方法 1 拿到权威文件列表**，merge-base 只用于交叉验证。
 
 ### 步骤 4: 获取审查上下文
 
@@ -145,6 +148,14 @@ export PR_NUMBER="<PR编号>"
 python3 <技能目录>/scripts/pr-comment.py -f <技能目录>/pr_review_report.md --parse-report
 ```
 
+> 报告里只有「潜在问题 / 改进建议 / 总体评价」三章会发布到 PR，前 4 章（PR 描述分析、修改全面性评估、变更概述、优点）只在本地展示。
+>
+> 「改进建议 / 总体评价」是**选填**的：没有行级评论之外的新内容就别写，脚本会跳过、不发整体评论。
+>
+> 评论尾部默认不加任何"由工具生成"之类的标识；需要时加 `--sign`。
+>
+> 想先核对评论体、不真的发出去：加 `--dry-run`，只打印将发布的内容，不调用 API。
+
 **行级评论格式规范**请参阅：[comment-format.md](references/comment-format.md)
 
 ### 步骤 7: 清理和恢复
@@ -160,15 +171,15 @@ python3 <技能目录>/scripts/pr-comment.py -f <技能目录>/pr_review_report.
 
 ## 审查报告格式
 
-报告必须包含以下章节：
+报告包含以下章节（6、7 为选填）：
 
 1. PR 描述分析 - 验证声称的修改点
 2. 修改全面性评估 - 检查遗漏项
 3. 变更概述 - 简要描述变更
 4. 优点 - 值得肯定的方面
 5. 潜在问题 - 必须包含文件路径和行号
-6. 改进建议 - 推荐的改进项
-7. 总体评价 - 多维度评分
+6. 改进建议 - 推荐的改进项（选填）
+7. 总体评价 - 多维度评分（选填）
 
 **详细格式规范**：[report-template.md](references/report-template.md)
 
@@ -197,3 +208,4 @@ python3 <技能目录>/scripts/pr-comment.py -f <技能目录>/pr_review_report.
 | [comment-format.md](references/comment-format.md) | 行级评论格式规范 |
 | [report-template.md](references/report-template.md) | 报告格式模板 |
 | [examples.md](references/examples.md) | 完整执行示例 |
+| `scripts/test_parse.py` | 离线自测：校验报告 → 评论体的解析契约，不联网、不需要 Token |
