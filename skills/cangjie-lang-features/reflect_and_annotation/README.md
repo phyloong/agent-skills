@@ -211,3 +211,4 @@ main() {
     let result = (funcInfo.apply(TypeInfo.of<Calculator>(), [1, 1]) as Int64).getOrThrow()
     println(result)  // 2
 }
+```

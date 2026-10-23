@@ -230,11 +230,11 @@ git -C "$REPO_DIR" show review-<PR编号>:<文件路径> | head -n <行号> | ta
 GitCode API 只支持单个行号，但本技能的脚本**支持行号范围格式**，会自动取首行号发布评论。
 
 **支持格式**：
-```
+````
 ```cj:src/services/secret_store.cj#L34       # 单行号
 ```cj:src/services/secret_store.cj#L34-35    # 范围格式（自动取首行 L34）
 ```cj:src/services/secret_store.cj#L34-L35   # 范围格式（自动取首行 L34）
-```
+````
 
 脚本解析时显示：`src/services/secret_store.cj#L34 (范围: L34-L35，自动取首行)`
 
