@@ -2,7 +2,7 @@
 
 Guidance for coding agents (Claude Code, OpenCode, etc.) working in this repository.
 
-This is a personal collection of coding-agent skills, distributed via the [`skills`](https://skills.sh) CLI. There is no build, lint, or test pipeline for the repo itself — the artifacts are the skill documents. Correctness of structure and conventions matters more than tooling.
+This is a personal collection of coding-agent skills, distributed via the [`skills`](https://skills.sh) CLI. There is no repo-wide build, lint, or test pipeline — the artifacts are the skill documents. The one exception is `gitcode-pr-review/scripts/test_parse.py`, an offline self-test (no network, no token) that must be run whenever that skill's parser or report format changes. Correctness of structure and conventions matters more than tooling.
 
 ## Commit messages
 
@@ -25,13 +25,13 @@ skills/
 
 - **cangjie-build** — build methodology for HarmonyOS ArkTS + Cangjie mixed projects (identify, interop contract, config, build chain, signing, install, troubleshooting).
 - **cangjie-arkts-e2e** — feature spike / pilot / 方案穿刺 end-to-end verification for Cangjie↔ArkTS interop (code organization, contract alignment, verify loop).
-- **gitcode-pr-review** — GitCode PR automated review: fetch PR, security/quality review, publish inline comments (requires GitCode token). Includes Python scripts in `scripts/`.
+- **gitcode-pr-review** — GitCode PR automated review: fetch PR, security/quality review, publish inline comments (requires GitCode token). Includes Python scripts in `scripts/`; `scripts/test_parse.py` is an offline contract test (no network, no token) — run it after touching `pr-comment.py`. **This is now a local fork** (2026-10-23): upstream had several silent-failure bugs in its parser (a `[!]` section heading was swallowed into the previous section, full-width `：` in the code-fence header silently degraded line comments to top-level comments, etc.). Those are fixed here and locked in by `test_parse.py`. When pulling upstream, **merge, never overwrite the directory**.
 - **cangjie-lang-features** — Cangjie language feature docs, 29 topic READMEs indexed from its `SKILL.md`.
 - **deveco-harmonyos** — authoritative Q&A channel for HarmonyOS/ArkTS app development: delegates questions to the local deveco agent (`deveco run` CLI), with env-var injection, NDJSON text filtering (`scripts/deveco_text_filter.py`), credibility assessment, and fallback strategy.
 - **cangjie-lib-analyzer** — deep analysis of a Cangjie library from a single project path: auto-discovers meta info (standalone cjpm projects and HarmonyOS mixed modules), orchestrates subagents, runs iterative red/blue adversarial review, and produces an evidence-traceable Markdown report (`references/` protocols + `scripts/scan_project.py`). Its report's evidence levels A–F are defined once in `references/evidence-protocol.md`; `subagent-orchestration` deliberately uses a different axis (P0/P1/P2 issue severity), so the two numbering schemes do not collide. **Cangjie-domain only** — orchestration mechanics (role system, brief self-containment, review rounds, convergence table, escalate, failure handling, model tiers) are consumed from `subagent-orchestration`, not restated here.
 - **subagent-orchestration** — goal-driven multi-subagent orchestration: planner decomposes the goal into a dependency-ordered task DAG (per-task DoD, write-scope exclusivity), researcher/developer/tester execute with model-tier routing per task nature and difficulty, iterative red-blue adversarial review with an acceptance gate (dependent tasks wait for `accepted`; independent tasks run in parallel), subagent briefs customized from a Phase-0 project context profile, full trace under `.local/orchestration/<run-id>/` (or `.cache/orchestration/<run-id>/` when the workspace already uses `.cache`), one folder per task. **This skill is the sole authority for orchestration logic**; its `references/README.md` defines the consumption contract that domain skills (currently `cangjie-lib-analyzer`) must follow — reference, never copy, so the two cannot drift apart.
 
-Two of these (gitcode-pr-review, cangjie-lang-features) are clean mirrors from the `openCsiTool/openCsiToolSkills` repo (skills/86 and skills/124). Upstream could not be checked out whole on Windows due to backslash filenames; avoid gratuitous divergence from upstream.
+Two of these came from the `openCsiTool/openCsiToolSkills` repo (skills/86 and skills/124). `cangjie-lang-features` is still a clean mirror; `gitcode-pr-review` started as one but has diverged (see its entry above) and must be merged rather than overwritten when upstream is pulled. Upstream could not be checked out whole on Windows due to backslash filenames; avoid gratuitous divergence from upstream.
 
 ### Skill layering (orchestration engine vs domain instance)
 
