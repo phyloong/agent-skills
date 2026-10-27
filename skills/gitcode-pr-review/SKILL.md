@@ -1,6 +1,7 @@
 ---
 name: gitcode-pr-review
-version: 1.2.0
+metadata:
+  version: "1.3.0"
 description: GitCode 平台 Pull Request 自动化代码审查技能。当用户提供 GitCode PR URL 或提到"审查 GitCode PR"、"GitCode 代码评审"时触发。支持自动获取 PR 信息、执行安全/质量审查、发布行级评论到 GitCode。只读审查与 --dry-run 无需 Token，仅发布评论时需要。
 ---
 

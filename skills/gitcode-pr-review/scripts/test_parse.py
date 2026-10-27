@@ -9,7 +9,10 @@ pr-comment.py 在函数内延迟导入 requests，get_pr_info.py 是顶层导入
     python3 scripts/test_parse.py
 """
 
+import contextlib
 import importlib.util
+import io
+import re
 import sys
 from pathlib import Path
 
@@ -98,11 +101,14 @@ initialized = true;
 print("[1] report-template.md 原样报告（含 [!] 总体评价）")
 issues, overall = pc.parse_review_report(REPORT)
 check("解析出 2 个问题", len(issues) == 2, "got " + str(len(issues)))
-check("问题 1 文件路径", issues[0]["file_path"] == "src/a.c", repr(issues[0]["file_path"]))
-check("问题 1 行号", issues[0]["line_number"] == 5, repr(issues[0]["line_number"]))
+check("问题 1 文件路径", issues[0]["code"].path == "src/a.c", repr(issues[0]["code"].path))
+check("问题 1 行号", issues[0]["code"].start == 5, repr(issues[0]["code"].start))
 check("范围行号取首行 + 记录末行",
-      issues[1]["line_number"] == 10 and issues[1].get("line_range_end") == 14,
-      repr((issues[1]["line_number"], issues[1].get("line_range_end"))))
+      issues[1]["code"].start == 10 and issues[1]["code"].end == 14,
+      repr((issues[1]["code"].start, issues[1]["code"].end)))
+check("location 拼出路径 + 区间", issues[1]["code"].location == "src/b.c#L10-L14",
+      repr(issues[1]["code"].location))
+check("范围锚点算挂上了（GitCode 取首行即可）", issues[1]["code"].anchored)
 check("风险等级解析", issues[0]["risk_level"] == "高", repr(issues[0]["risk_level"]))
 check("整体评论含 💡 改进建议", "### 💡 改进建议" in overall)
 check("整体评论含 📊 总体评价（[!] 回归用例）", "### 📊 总体评价" in overall, overall[:60])
@@ -128,11 +134,11 @@ for label, sug, ev in [
 print(NL + "[3] 代码块 header 的写法容错")
 r = REPORT.replace("```c:src/a.c#L5", "```c：src/a.c#L5")
 i3, _ = pc.parse_review_report(r)
-check("全角冒号仍能取到路径", i3[0]["file_path"] == "src/a.c", repr(i3[0]["file_path"]))
-check("全角冒号仍能取到行号", i3[0]["line_number"] == 5, repr(i3[0]["line_number"]))
+check("全角冒号仍能取到路径", i3[0]["code"].path == "src/a.c", repr(i3[0]["code"].path))
+check("全角冒号仍能取到行号", i3[0]["code"].start == 5, repr(i3[0]["code"].start))
 r = REPORT.replace("```c:src/a.c#L5", "```c: src/a.c#L5")
 i4, _ = pc.parse_review_report(r)
-check("冒号后空格已 strip", i4[0]["file_path"] == "src/a.c", repr(i4[0]["file_path"]))
+check("冒号后空格已 strip", i4[0]["code"].path == "src/a.c", repr(i4[0]["code"].path))
 
 print(NL + "[4] 风险等级缺失")
 i5, _ = pc.parse_review_report(REPORT.replace("**风险等级**: 高", ""))
@@ -143,23 +149,103 @@ print(NL + "[5] 一个章节都没有（标题写错）")
 i6, o6 = pc.parse_review_report("## 随便写点什么" + NL + NL + "没有章节标题")
 check("解析结果为空（交由调用方告警）", i6 == [] and o6 == "")
 
-print(NL + "[6] 行级评论体格式")
+print(NL + "[6] 锚定到行的评论体（常态）")
 body = pc.format_issue_comment(issues[0])
-check("标题提权为 ## ⚠️", body.startswith("## ⚠️ 空指针未检查"), body[:40])
-check("风险等级全角冒号 + 颜色", "**风险等级**：🔴 高" in body)
-check("代码块原样保留", "```c:src/a.c#L5" in body)
+check("首行是整行加粗的「等级圆点 · 标题」",
+      body.startswith("**🔴 · 空指针未检查**"), body[:40])
+check("首行不再是标题层级", not body.startswith("#"), body[:20])
+check("等级只出现一次，不再单列一行", "风险等级" not in body, body)
+check("锚定后不复述代码（评论上方就是 diff）", "```" not in body, body)
+check("层级顺序：标题 -> 问题描述 -> 建议",
+      body.index("空指针未检查") < body.index("**问题描述**") < body.index("**建议**"), body)
 check("不出现重复分隔线", "---" + NL + "---" not in body)
 check("默认不带尾部标识", "自动化代码审查工具" not in body)
 check("默认不以分隔线结尾", not body.rstrip().endswith("---"))
 signed = pc.format_issue_comment(issues[0], sign=True)
 check("--sign 时才追加标识", signed.rstrip().endswith("*此评论由自动化代码审查工具生成*"))
 
+print(NL + "[6b] 挂不到行时（整体评论）才补相关代码")
+check("范围锚点也不补相关代码（R5 的评论体级断言）",
+      "```" not in pc.format_issue_comment(issues[1]), pc.format_issue_comment(issues[1]))
+free = dict(issues[0], code=issues[0]["code"]._replace(start=None, end=None))
+free_body = pc.format_issue_comment(free)
+check("无行号 -> 保留相关代码", "```c" + NL in free_body, free_body)
+check("fence 已去掉 path#L 元数据", "```c:src/a.c" not in free_body, free_body)
+check("位置以文字标签保留", "**相关代码**（src/a.c）：" in free_body, free_body)
+plain = dict(issues[0], code=pc.CodeRef(None, None, None, "x", "cpp", "```cpp" + NL + "x" + NL + "```"))
+check("连路径都没有时标签不带括号", "**相关代码**：" in pc.format_issue_comment(plain), pc.format_issue_comment(plain))
+check("标签里的路径不带行号（挂不上行就没有行号）", "#L" not in free_body, free_body)
+odd = dict(issues[0], code=pc.CodeRef(None, None, None, "```" + NL + "no close", None, "```" + NL + "no close"))
+check("解析不出结构的 fence 原样贴回", "```" + NL + "no close" in pc.format_issue_comment(odd))
+
+print(NL + "[6c] 标题自带 markdown 不破坏外层加粗")
+for label, title, expect in [
+    ("成对强调被降级", "**init** 竞态", "**🔴 · init 竞态**"),
+    ("孤立星号被转义", "char* 溢出", r"**🔴 · char\* 溢出**"),
+    ("下划线成对强调被降级", "__hidden__ 字段", "**🔴 · hidden 字段**"),
+]:
+    hb = pc.format_issue_comment(dict(issues[0], title=title))
+    check(label, hb.splitlines()[0] == expect, hb.splitlines()[0])
+check("缺风险等级时退化成 ⚪",
+      pc.format_issue_comment(dict(issues[0], risk_level="")).startswith("**⚪ · 空指针未检查**"),
+      pc.format_issue_comment(dict(issues[0], risk_level=""))[:30])
+check("等级配色：高红 / 中黄 / 低蓝",
+      pc.RISK_EMOJI == {"高": "🔴", "中": "🟡", "低": "🔵"}, str(pc.RISK_EMOJI))
+
+print(NL + "[6d] 「建议」里的 fence 不算问题代码块")
+SUGGEST_ONLY = """### [-] 潜在问题
+
+#### 1. 缺少兜底
+**风险等级**: 低
+**问题描述**:
+没有兜底分支。
+**建议**:
+加一段：
+```c
+abort();
+```
+"""
+si, _ = pc.parse_review_report(SUGGEST_ONLY)
+check("建议之前的 fence 才算问题代码", len(si) == 1 and not si[0]["code"].raw,
+      repr(si[0]["code"]) if si else "no issue")
+sb = pc.format_issue_comment(si[0])
+check("评论体里的 fence 只出现一次（来自建议）", sb.count("```") == 2, sb)
+
+print(NL + "[6e] c++ / c# 这类语言名不再解析失败")
+for lang, path in [("c++", "src/a.cpp"), ("c#", "src/A.cs")]:
+    rep = SUGGEST_ONLY.replace("#### 1. 缺少兜底",
+        "#### 1. x" + NL + NL + "```" + lang + ":" + path + "#L7" + NL + "code" + NL + "```")
+    ei, _ = pc.parse_review_report(rep)
+    check(lang + " 能取到路径", ei and ei[0]["code"].path == path, repr(ei[0]["code"]) if ei else "none")
+    check(lang + " 能取到行号（可锚定）", ei and ei[0]["code"].start == 7, repr(ei[0]["code"].start) if ei else "none")
+    free_e = dict(ei[0], code=ei[0]["code"]._replace(start=None, end=None))
+    check(lang + " 重建的 fence 是纯语言名", "```" + lang + NL in pc.format_issue_comment(free_e),
+          pc.format_issue_comment(free_e))
+
+print(NL + "[6f] 配色全链路：报告文字 -> 评论体圆点，且与文档一致")
+for level, dot in [("高", "🔴"), ("中", "🟡"), ("低", "🔵")]:
+    lv_report = SUGGEST_ONLY.replace("**风险等级**: 低", "**风险等级**: " + level)
+    li, _ = pc.parse_review_report(lv_report)
+    head_line = pc.format_issue_comment(li[0]).splitlines()[0]
+    check("报告「" + level + "」-> 评论首行 " + dot, head_line == "**" + dot + " · 缺少兜底**", head_line)
+
+doc_text = (Path(__file__).parent.parent / "references" / "comment-format.md").read_text(encoding="utf-8")
+legend = next((ln for ln in doc_text.splitlines() if "圆点即等级" in ln), "")
+doc_palette = {level: dot for dot, level in re.findall(r"([🔴🟡🟢🔵⚪]) (高|中|低)", legend)}
+check("文档图例与代码配色一致", doc_palette == pc.RISK_EMOJI, str(doc_palette) + " vs " + str(pc.RISK_EMOJI))
+
 print(NL + "[7] --dry-run 不发请求")
 pc.DRY_RUN = True
 ok = pc.post_comment_to_gitcode("o", "r", "1", "body", "tok", path="src/a.c", position=5)
 check("单条 dry-run 返回成功", ok is True)
-s, f = pc.publish_review_comments("o", "r", "1", "tok", REPORT)
+log_buf = io.StringIO()
+with contextlib.redirect_stdout(log_buf):
+    s, f = pc.publish_review_comments("o", "r", "1", "tok", REPORT)
+log = log_buf.getvalue()
 check("2 行级 + 1 整体 = 3 条", (s, f) == (3, 0), str(s) + "/" + str(f))
+check("日志写出完整区间并注明首行",
+      "src/b.c#L10-L14（自动取首行 L10）" in log, log[-160:])
+check("单行锚点的日志不追加区间后缀", "src/a.c#L5（" not in log, log[-160:])
 s2, f2 = pc.publish_review_comments("o", "r", "1", "tok", "没有章节")
 check("无章节时计入失败，不静默成功", (s2, f2) == (0, 1), str(s2) + "/" + str(f2))
 pc.DRY_RUN = False

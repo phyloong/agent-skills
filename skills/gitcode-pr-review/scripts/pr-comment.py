@@ -14,7 +14,7 @@ import re
 # requests 延迟导入：--dry-run 与报告解析不需要 HTTP 库（见 post_comment_to_gitcode）
 import sys
 import argparse
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, NamedTuple
 
 # GitCode API 基础 URL
 BASE_URL = "https://api.gitcode.com/api/v5"
@@ -101,9 +101,51 @@ def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str,
         return False
 
 
-def parse_code_block(code_block: str) -> Tuple[Optional[str], Optional[int], Optional[int], str]:
+class CodeRef(NamedTuple):
+    """问题块里那一段代码：定位信息 + 内容。
+
+    以前这一坨是 parse_code_block 的 4 元组、再摊成 6 个字典键，
+    每个消费方都得记住位置顺序；收成一个记录后按名字取值。
     """
-    解析代码块，提取文件路径、行号和代码内容
+
+    path: Optional[str]
+    start: Optional[int]
+    end: Optional[int]
+    content: str
+    language: Optional[str]
+    raw: str
+
+    @property
+    def anchored(self) -> bool:
+        """能否挂到某一行。范围锚点也算——GitCode 只吃首行。"""
+        return bool(self.path and self.start)
+
+    @property
+    def location(self) -> str:
+        """`src/a.c#L5` 或 `src/a.c#L10-L14`。
+
+        「相关代码」标签只会拿到没有行号的那种形态：能挂行时根本不发这一段。
+        """
+        if not self.path:
+            return ""
+        if not self.start:
+            return self.path
+        text = f"{self.path}#L{self.start}"
+        if self.end and self.end != self.start:
+            text += f"-L{self.end}"
+        return text
+
+    @property
+    def log_location(self) -> str:
+        """日志用：区间完整写出，并注明评论实际挂在首行。"""
+        if self.end and self.start and self.end != self.start:
+            return f"{self.location}（自动取首行 L{self.start}）"
+        return self.location
+
+
+def parse_code_block(code_block: str) -> CodeRef:
+    """
+    解析代码块，提取文件路径、行号、语言和代码内容
 
     代码块格式示例：
     ```cj:src/main.cj#L20-L25
@@ -118,15 +160,17 @@ def parse_code_block(code_block: str) -> Tuple[Optional[str], Optional[int], Opt
     支持行号范围格式（#L34-35 或 #L34-L35），返回起始行号和结束行号。
     发布行级评论时使用起始行号。
 
+    语言单独解析，是因为发布评论时要用它重建一个干净的 fence：
+    原 fence 头是 ```c:src/a.c#L5 这种「语言 + 定位信息」混排，
+    渲染器把整串当语言标识、匹配不到就退化成无高亮的纯文本块。
+
     Args:
         code_block: 代码块字符串
-
-    Returns:
-        (文件路径, 起始行号, 结束行号, 代码内容)
     """
     # 匹配代码块开头：```语言:文件路径#L行号
     # 支持格式：#L34、#L34-L35、#L34-35
-    pattern = r"```(\w+)?(?::([^#\n]+))?(?:#L(\d+)(?:-(?:L)?(\d+))?)?\n([\s\S]*?)```"
+    # 语言不只 w：c++ / c# / f# / objective-c 都合法，用 w 会把它们整块判成解析失败
+    pattern = r"```([\w+#.-]*)?(?::([^#\n]+))?(?:#L(\d+)(?:-(?:L)?(\d+))?)?\n([\s\S]*?)```"
     # 首行里的全角冒号统一成半角：中文输入法极易打出 "```cpp：src/a.cpp#L50"，
     # 原正则只认半角，遇到全角会静默解析不到路径、降级成整体评论。
     head, sep, rest = code_block.partition(chr(10))
@@ -150,9 +194,11 @@ def parse_code_block(code_block: str) -> Tuple[Optional[str], Optional[int], Opt
         if file_path:
             file_path = file_path.strip()
 
-        return file_path or None, start_line, end_line, code_content
+        return CodeRef(file_path or None, start_line, end_line, code_content,
+                       language or None, code_block)
 
-    return None, None, None, code_block
+    # 拆不出结构：content 留空，由 raw 原样输出，两个字段各管一件事
+    return CodeRef(None, None, None, "", None, code_block)
 
 
 def _sign_enabled(sign: Optional[bool]) -> bool:
@@ -184,9 +230,7 @@ def parse_issue_block(issue_text: str) -> Dict:
     """
     issue = {
         "title": "",
-        "code_block": "",
-        "file_path": None,
-        "line_number": None,
+        "code": CodeRef(None, None, None, "", None, ""),
         "risk_level": "",
         "description": "",
         "suggestion": "",
@@ -198,14 +242,13 @@ def parse_issue_block(issue_text: str) -> Dict:
     if title_match:
         issue["title"] = title_match.group(1).strip()
     
-    # 提取代码块
+    # 提取问题代码块：只认「建议」之前的那一个。
+    # 写在「建议」里的是修复示例，不是问题定位——拿它当锚点会把评论贴到建议的位置，
+    # 也会让它作为「相关代码」被贴第二遍。
     code_match = re.search(r"(```[\s\S]*?```)", issue_text)
-    if code_match:
-        issue["code_block"] = code_match.group(1)
-        file_path, start_line, end_line, _ = parse_code_block(issue["code_block"])
-        issue["file_path"] = file_path
-        issue["line_number"] = start_line  # 使用起始行号发布评论
-        issue["line_range_end"] = end_line  # 记录范围结束行（用于日志）
+    suggest_at = issue_text.find("**建议**")
+    if code_match and (suggest_at == -1 or code_match.start() < suggest_at):
+        issue["code"] = parse_code_block(code_match.group(1))
     
     # 提取风险等级
     risk_match = re.search(r"\*\*风险等级\*\*[：:](\s*)(高|中|低)", issue_text)
@@ -295,45 +338,88 @@ def parse_review_report(report_content: str) -> Tuple[List[Dict], str]:
     return issues, overall_comment
 
 
+# 标题里的成对强调：**x** / __x__
+_EMPHASIS = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+
+# 风险等级 → 圆点。等级只以圆点形式出现在首行，不再单独写一行"风险等级：高"。
+RISK_EMOJI = {"高": "🔴", "中": "🟡", "低": "🔵"}
+
+
+def _bold_title(text: str) -> str:
+    """把首行渲染成整行加粗：`**🔴 · 标题**`。
+
+    标题是模型自由书写的文本，自带 `**` 会提前闭合外层加粗
+    （`**🔴 · **x** y**` 渲染成三截），所以先把成对强调降级成纯文本，
+    再把残余的孤立 `*` 转义，保证整行始终是一个加粗 span。
+    """
+    text = _EMPHASIS.sub(r"\2", text).strip()
+    text = text.replace("*", r"\*")
+    return f"**{text}**"
+
+
+def _related_code_section(code: CodeRef) -> str:
+    """评论末尾的「相关代码」段（按需，可能返回空串）。
+
+    只要能挂到某一行上，那一行就在评论上方的 diff 里，代码不必复述——
+    范围锚点（`#L10-L14`）也算挂上了：GitCode 只吃单个行号，取首行即可，
+    终点不需要靠引用补。
+    只有挂不到任何一行（整体评论）时才保留，那时代码是唯一的位置信息。
+
+    能否挂锚点是 issue 自身的属性（`CodeRef.anchored`），由这里直接推导，
+    不交给调用方传参——否则换一个调用点就会违约。
+    """
+    if code.anchored or not code.raw:
+        return ""
+
+    if not code.language or not code.content:
+        # fence 头既不是「语言:路径#行号」也不是普通 fence，拆不出结构，原样贴回
+        return code.raw
+
+    prefix = f"**相关代码**（{code.location}）：" if code.location else "**相关代码**："
+    return f"{prefix}\n```{code.language}\n{code.content}\n```"
+
+
 def format_issue_comment(issue: Dict, sign: Optional[bool] = None) -> str:
     """
     格式化问题为评论内容
-    
+
+    信息层级：等级圆点 + 标题 → 问题描述 → 建议 → （按需）相关代码。
+    结论前置，代码后置：能挂到 diff 那一行上时不再复述代码。
+
     Args:
         issue: 问题字典
         sign: 是否追加尾部标识；None 时跟随全局 SIGN_COMMENT
-    
+
     Returns:
         格式化后的评论内容
     """
+    risk_emoji = RISK_EMOJI.get(issue["risk_level"], "⚪")
+
     comment_parts = []
-    
-    # 标题
-    if issue["title"]:
-        comment_parts.append(f"## ⚠️ {issue['title']}")
-    
-    # 代码块
-    if issue["code_block"]:
-        comment_parts.append(f"\n{issue['code_block']}\n")
-    
-    # 风险等级
-    if issue["risk_level"]:
-        risk_emoji = {"高": "🔴", "中": "🟡", "低": "🟢"}.get(issue["risk_level"], "⚪")
-        comment_parts.append(f"**风险等级**：{risk_emoji} {issue['risk_level']}")
-    
+
+    # 首行：等级圆点 + 标题。用整行加粗而不是标题层级——行级评论是批注，
+    # 标题层级会和整体评论的"### 💡 改进建议"抢视觉权重。
+    head = f"{risk_emoji} · {issue['title']}" if issue["title"] else risk_emoji
+    comment_parts.append(_bold_title(head))
+
     # 问题描述
     if issue["description"]:
-        comment_parts.append(f"\n**问题描述**：{issue['description']}")
-    
+        comment_parts.append(f"**问题描述**：{issue['description']}")
+
     # 建议
     if issue["suggestion"]:
-        comment_parts.append(f"\n**建议**：\n{issue['suggestion']}")
-    
+        comment_parts.append(f"**建议**：\n{issue['suggestion']}")
+
+    # 参考代码（按需）
+    related_code = _related_code_section(issue["code"])
+    if related_code:
+        comment_parts.append(related_code)
+
     # 尾部标识默认不加
     if _sign_enabled(sign):
-        comment_parts.append("\n---\n" + SIGNATURE)
+        comment_parts.append("---\n" + SIGNATURE)
 
-    return "\n".join(comment_parts)
+    return "\n\n".join(comment_parts)
 
 
 def format_overall_comment(overall_comment: str, sign: Optional[bool] = None) -> str:
@@ -385,21 +471,17 @@ def publish_review_comments(repo_owner: str, repo_name: str, pr_number: str,
     # 发布每个问题的评论
     for i, issue in enumerate(issues, 1):
         print(f"\n处理问题 {i}/{len(issues)}: {issue['title']}")
-        
+
+        code = issue["code"]
         comment_body = format_issue_comment(issue)
-        
-        # 如果有文件路径和行号，发布行级评论
-        if issue["file_path"] and issue["line_number"]:
-            # 构建日志信息
-            line_info = f"{issue['file_path']}#L{issue['line_number']}"
-            range_end = issue.get("line_range_end")
-            if range_end and range_end != issue["line_number"]:
-                line_info += f" (范围: L{issue['line_number']}-L{range_end}，自动取首行)"
-            print(f"  -> 发布行级评论: {line_info}")
+
+        # 能挂到某一行就发成行级评论，挂不上才降级为整体评论
+        if code.anchored:
+            print(f"  -> 发布行级评论: {code.log_location}")
             success = post_comment_to_gitcode(
                 repo_owner, repo_name, pr_number, comment_body, token,
-                path=issue["file_path"],
-                position=issue["line_number"]
+                path=code.path,
+                position=code.start
             )
         else:
             # 否则发布为整体评论
