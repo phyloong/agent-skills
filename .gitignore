@@ -24,3 +24,7 @@ desktop.ini
 
 # npx skills local cache (not the source of truth — source lives in skills/)
 .skills-cache/
+
+# Python bytecode (skills ship scripts; running them must not dirty the tree)
+__pycache__/
+*.pyc
