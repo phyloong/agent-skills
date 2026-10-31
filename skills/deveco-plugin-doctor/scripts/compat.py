@@ -11,6 +11,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from typing import NamedTuple, Optional
 
 # Statuses that the installer is allowed to act on.
 ACTIONABLE = frozenset({"upgrade", "outdated", "reinstall"})
@@ -20,6 +21,7 @@ STATUS_LABEL = {
     "outdated": "可升级",
     "reinstall": "需重装",
     "ok": "正常",
+    "stale-copy": "自带同 id（残留副本）",
     "no-compatible": "无兼容版",
     "not-on-market": "非市场插件",
     "lookup-failed": "查询失败",
@@ -204,12 +206,120 @@ def descriptor_from_artifact(zf):
     return find_descriptor_meta(blobs)
 
 
+# ---------------------------------------------------------------- id similarity
+
+_ID_SPLIT = re.compile(r"[.\-_]+")
+
+
+def id_similarity(a, b):
+    """0..1 score for "these two plugin ids look alike".
+
+    Used only to warn about a near-miss, never to decide identity: a disabled id
+    such as `com.huawei.intelligent-coding-assistant` is not CodeGenie
+    (`com.huawei.deveco.intelligent-assistant`), but reporting the latter as
+    disabled because of it would be a confident, harmful error.
+    """
+    a = (a or "").strip().lower()
+    b = (b or "").strip().lower()
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if a in b or b in a:
+        return 0.9
+    ta = {t for t in _ID_SPLIT.split(a) if t}
+    tb = {t for t in _ID_SPLIT.split(b) if t}
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / float(len(ta | tb))
+
+
 # ---------------------------------------------------------------- verdict
 
-def decide_status(local_compatible, local_version, target):
+class BundledCopy(NamedTuple):
+    """What the IDE install says about an id that also ships bundled.
+
+    `compatible` is None when the bundled descriptor could not be read; that is
+    different from "not bundled", which is represented by `bundled=None` at the
+    `decide_status` boundary.
+    """
+    compatible: Optional[bool] = None
+    version: Optional[str] = None
+    since: Optional[str] = None
+    until: Optional[str] = None
+    xml_id: Optional[str] = None
+    dir: Optional[str] = None
+    name: Optional[str] = None
+
+
+def _bundled_info(bundled):
+    """Normalise the `bundled` argument of `decide_status` to BundledCopy|None.
+
+    None/False = not bundled; True = bundled but version unknown; a dict (the
+    shape `ide.bundled_meta` returns) or a BundledCopy carries the verdict.
+    """
+    if not bundled:
+        return None
+    if bundled is True:
+        return BundledCopy()
+    if isinstance(bundled, BundledCopy):
+        return bundled
+    known = {k: v for k, v in dict(bundled).items() if k in BundledCopy._fields}
+    return BundledCopy(**known)
+
+
+_VERSION_SAFE = re.compile(r"^[0-9][0-9A-Za-z.+\-_]*$")
+
+
+def _version_family(value):
+    m = re.match(r"^(\d+)", str(value or "").strip())
+    return m.group(1) if m else None
+
+
+def versions_comparable(a, b):
+    """Can these two version strings be ordered by their numeric segments?
+
+    The marketplace mixes schemes (`2025.3.9` year-like, `261.22158.185`
+    build-like, `600.3.6+261`). Year-like and build-like first segments are not
+    comparable; two year-like or two build-like strings are. This blocks the
+    specific wrong case (keep `2025.3.9` because "2025 > 261") without
+    forbidding ordinary major-version bumps (`2.0.0` vs `1.0.0`).
+    """
+    if not a or not b:
+        return False
+    sa, sb = str(a).strip(), str(b).strip()
+    if not _VERSION_SAFE.match(sa) or not _VERSION_SAFE.match(sb):
+        return False
+    fa, fb = _version_family(sa), _version_family(sb)
+    if fa is None or fb is None:
+        return False
+    return (int(fa) >= 1000) == (int(fb) >= 1000)
+
+
+def decide_status(local_compatible, local_version, target,
+                  bundled=None, on_market=True, loaded=None):
     """Map (local verdict, local version, marketplace target) to (status, action).
 
-    `local_compatible is None` means the descriptor could not be read.
+    `local_compatible is None` means the descriptor could not be read. That
+    check intentionally comes first: an unreadable descriptor is "unknown" even
+    when the marketplace (or its absence) could produce a more specific answer,
+    because the local truth is what the report is about.
+
+    `bundled` marks an xmlId that also ships inside the IDE install (see
+    `ide.bundled_ids`). A user-directory copy of a bundled plugin is a residue,
+    not a plugin to upgrade: the IDE normally loads the bundled copy, so the
+    residue's declared range is irrelevant. `stale-copy` says exactly that and
+    deliberately does not queue any install.
+
+    `on_market=False` is the only way to reach `not-on-market`; `target is None`
+    with `on_market=True` means the marketplace knows the plugin but has no
+    compatible version, which is a different answer.
+
+    `loaded` is the runtime scope from the last IDE start (`custom` / `bundled`
+    / `none` / None). It only refines the stale-copy action: if the user copy is
+    the one actually loading, the residue is still worth moving aside, but the
+    reason is "let the bundled copy take over", not "the bundled copy already
+    provides it".
 
     The subtle case: the local copy declares itself incompatible while the
     marketplace's best compatible artifact carries the *same* version string.
@@ -220,12 +330,47 @@ def decide_status(local_compatible, local_version, target):
     """
     if local_compatible is None:
         return "unknown", "读不到插件描述文件，跳过（可能是手工解压或非标准插件）"
+
+    info = _bundled_info(bundled)
+    if info is not None:
+        # Bundled ids are never installed from the marketplace: doing so would
+        # shadow the copy the IDE already ships and is the exact mistake this
+        # branch exists to prevent.
+        if local_compatible:
+            return "ok", "与 IDE 自带插件同 id；通常由自带版本提供，无需处理"
+        verdict = info.compatible
+        if verdict is True:
+            if loaded == "custom":
+                return ("stale-copy",
+                        "用户目录副本当前在加载，但同 id 的自带版本兼容；"
+                        "建议移到备份，由自带版本接管（不自动删除）")
+            return ("stale-copy",
+                    "用户目录残留副本，实际由自带版本提供；建议移到备份（不自动删除）")
+        if verdict is False:
+            return ("no-compatible",
+                    "自带版本也不兼容当前 build，需等 IDE 升级")
+        return ("stale-copy",
+                "用户目录残留副本，实际应由自带版本提供（自带版本信息读取失败）；"
+                "建议移到备份（不自动删除）")
+
+    if not on_market:
+        return ("not-on-market",
+                "JetBrains 市场无此 xmlId（可能是 IDE 自带、厂商私有渠道或自编译），"
+                "无法自动升级")
     if target is None:
         return "no-compatible", "市场上没有适配当前 build 的版本，需等上游更新或改用替代插件"
     same = target.get("version") == local_version
     if local_compatible:
         if same:
             return "ok", "已是最新兼容版本"
+        # The marketplace target is the newest *compatible* update, but the
+        # local build can still be newer (side-loaded, vendor fork, or a branch
+        # the marketplace does not carry). "outdated" would then mean
+        # "downgrade", which is worse than leaving a working plugin alone.
+        if (local_version and target.get("version")
+                and versions_comparable(local_version, target.get("version"))
+                and cmp_ver(parse_ver(local_version), parse_ver(target.get("version"))) > 0):
+            return "ok", "本地版本高于市场最新兼容版，保留本地"
         return "outdated", "本地可用但落后，建议升级"
     if same:
         return "reinstall", "本地副本声明不兼容，但市场同版本声明兼容，建议重装该版本"

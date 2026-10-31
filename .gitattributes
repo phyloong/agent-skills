@@ -1,0 +1,5 @@
+# cmd.exe misparses LF-only batch files (it splits commands in the wrong
+# places), so `.cmd` must always check out with CRLF even on macOS/Linux.
+*.cmd text eol=crlf
+# Shell launchers must always check out with LF.
+*.sh text eol=lf

@@ -93,6 +93,17 @@ def stamp():
     return time.strftime("%Y%m%d-%H%M%S")
 
 
+def human_size(num):
+    if not num:
+        return "未知"
+    value = float(num)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return ("%d %s" % (value, unit)) if unit == "B" else ("%.1f %s" % (value, unit))
+        value /= 1024.0
+    return "未知"
+
+
 def list_backups(cache_root):
     root = Path(cache_root) / "backup"
     if not root.is_dir():
@@ -127,8 +138,22 @@ def install(plan, build, dry=False, include_disabled=False, cache_root=None):
         target = row.get("target") or {}
         label = "%s %s -> %s" % (row.get("name") or row["xml_id"], row.get("version"), target.get("version"))
         if dry:
+            # A preview that only says "will install X" cannot replace a blind
+            # run. Show the exact artifact, its size, where the old copy goes,
+            # and what will be checked before the directory is replaced.
+            url = target.get("url") or "—"
+            size = market.content_length(url) if target.get("url") else None
+            backup_dir = backup_root / Path(row["dir"]).name
+            build_text = (".".join(str(x) for x in build)
+                          if isinstance(build, (tuple, list)) else str(build))
             print("[dry-run] 将安装 %s" % label)
-            results.append({"xml_id": row["xml_id"], "ok": True, "dry": True})
+            print("          下载: %s" % url)
+            print("          大小: %s" % human_size(size))
+            print("          备份: %s" % backup_dir)
+            print("          校验: 包内 xmlId = %s；since/until 覆盖 build %s；解压后复核 xmlId"
+                  % (row["xml_id"], build_text))
+            results.append({"xml_id": row["xml_id"], "ok": True, "dry": True,
+                            "url": url, "size": size, "backup": str(backup_dir)})
             continue
 
         try:

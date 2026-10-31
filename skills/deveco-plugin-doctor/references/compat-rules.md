@@ -83,6 +83,51 @@ arch 别名：`arm64` ≡ `aarch64`；`x64` ≡ `x86_64` ≡ `amd64`。
 | macOS | `~/Library/Application Support/Huawei/<dataDirectoryName>/plugins` |
 | Windows | `%APPDATA%\Huawei\<dataDirectoryName>\plugins`（其次 `%LOCALAPPDATA%\Huawei\...`） |
 
+## 同 id 双副本：谁遮蔽谁
+
+用户插件目录里可能出现一个与 IDE 自带插件**相同 xmlId** 的目录。它不是"自编译
+插件"，而是旧版安装残留；直接按市场查询会得到 404，再被误判成"非市场插件"。
+
+判定分两步，缺一不可：
+
+1. **这个 id 是不是自带？** 读 `<配置目录>/bundled_plugins.txt`，每行
+   `xmlId|category`。这份文件由 IDE 按当前安装生成，比按目录名猜测可靠得多。
+   实测 DevEco 26.0.0.851：
+   - `com.huawei.deveco.intelligent-assistant`（CodeGenie）在列；
+   - `com.huawei.cangjie-support-plugin`、`com.intellij.plugins.vscodekeymap` 不在列。
+2. **自带的那份是否兼容当前 build？** 到 `<安装目录>/plugins/<目录>/lib/*.jar`
+   （macOS 为 `<App>/Contents/plugins/<目录>/lib/*.jar`）里找
+   `META-INF/plugin.xml`，用同一套 `since`/`until` 规则重新判定。
+
+结果语义：
+
+| 本地副本 | id 自带 | 自带版本兼容 | 状态 |
+|---|---|---|---|
+| 不兼容 | 是 | 是 | `stale-copy`：用户目录残留，实际由自带版本提供 |
+| 不兼容 | 是 | 否 | `no-compatible`：自带版本也不兼容，需等 IDE 升级 |
+| 不兼容 | 是 | 读不到 | `stale-copy`，但注明版本信息缺失 |
+| 兼容 | 是 | 任意 | `ok`：通常加载的是自带版本，无需处理 |
+| 不兼容 | 否 | — | 正常进入市场/状态判定 |
+
+**为什么残留副本可能零影响**：同 id 时 IDE 只会保留一份。实测 CodeGenie：
+自带目录是 `26.0.0.851`（`223.0 ~ 261.*`），用户目录残留是 `6.1.1.300`（`~243.*`）；
+启动日志里它出现在 `Loaded bundled plugins` 而不是 `Loaded custom plugins`，
+即实际加载的是自带版本。用户副本声明"不兼容 261"完全不影响运行。
+
+因此 `stale-copy` **不进入安装队列、不自动删除**，只建议用户移到备份；
+删不删由用户决定。把这种副本按"不兼容插件"升级或删除，都是错的。
+
+## 声明层 vs 运行层
+
+`plugins/` 目录只说明"声明了什么"，`idea.log` 里的
+`Loaded custom plugins:` / `Loaded bundled plugins:` 才说明"实际加载了什么"。
+两者要用同一份报告对照，不能只看目录数：
+
+- 目录里有、日志里没加载：残留或遮蔽，`scan --loaded` 标为 `未加载`；
+- 目录里有同 id、日志里由 bundled 提供：`自带同 id（残留副本）`；
+- 日志里出现 `Migrate ... to ProjectActivity`：平台弃用告警，不改运行行为，
+  不能当作加载失败，更不能据此回滚。
+
 对应的日志文件：
 
 | 平台 | idea.log |

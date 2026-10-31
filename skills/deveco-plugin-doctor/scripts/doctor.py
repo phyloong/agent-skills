@@ -11,6 +11,7 @@ Subcommands:
     install      apply a plan (downloads, verifies, backs up, replaces)
     rollback     restore plugin dirs from a backup taken by install
     post-check   grep the current session's IDE log for plugin load failures
+    self-test    run the offline contract test (no IDE, no network)
 
 Design: this module only orchestrates. Pure decisions live in compat.py,
 machine paths in ide.py, HTTP in market.py, filesystem mutation in installer.py,
@@ -50,8 +51,11 @@ _force_utf8_streams()
 
 def build_plan(ide_info, config_dir, only=None, timeout=25):
     """Scan locally, resolve each plugin on the marketplace, decide the action."""
-    scan_result = ide.scan(ide_info, config_dir, only=only)
+    loaded = report.loaded_lists(ide_info, config_dir)
+    scan_result = ide.scan(ide_info, config_dir, only=only, loaded=loaded)
     build = compat.parse_ver(ide_info["build_num"])
+    bundled_ids = set(scan_result.get("bundled_ids") or [])
+    bundled_cache = {}
     actions = []
     errors = []
 
@@ -59,6 +63,23 @@ def build_plan(ide_info, config_dir, only=None, timeout=25):
         target = None
         if not row.get("xml_id"):
             status, action = compat.decide_status(None, row.get("version"), None)
+            row.update(status=status, action=action, target=None, market_id=None)
+            actions.append(row)
+            continue
+
+        # Cross-check the install dir before the marketplace. A user-directory
+        # copy of a bundled plugin is a residue, and asking the marketplace
+        # about it produces a confidently wrong "self-compiled plugin" verdict.
+        bundled = None
+        if row["xml_id"] in bundled_ids:
+            if row["xml_id"] not in bundled_cache:
+                bundled_cache[row["xml_id"]] = ide.bundled_meta(
+                    ide_info, row["xml_id"], assume_present=True)
+            bundled = bundled_cache[row["xml_id"]]
+            row["bundled_meta"] = bundled
+            status, action = compat.decide_status(
+                row.get("compatible"), row.get("version"), None,
+                bundled=bundled, loaded=row.get("loaded"))
             row.update(status=status, action=action, target=None, market_id=None)
             actions.append(row)
             continue
@@ -73,8 +94,9 @@ def build_plan(ide_info, config_dir, only=None, timeout=25):
             continue
 
         if not info or not info.get("id"):
-            row.update(status="not-on-market", market_id=None, target=None,
-                       action="市场上找不到该插件（自编译/企业内部分发），无法自动升级")
+            status, action = compat.decide_status(
+                row.get("compatible"), row.get("version"), None, on_market=False)
+            row.update(status=status, market_id=None, target=None, action=action)
             actions.append(row)
             continue
 
@@ -130,7 +152,8 @@ def _parse_only(value):
 
 
 def cmd_scan(args, ide_info, config_dir):
-    data = ide.scan(ide_info, config_dir, only=_parse_only(args.only))
+    loaded = report.loaded_lists(ide_info, config_dir)
+    data = ide.scan(ide_info, config_dir, only=_parse_only(args.only), loaded=loaded)
     if args.json:
         payload = {"ide": ide_info, "config": str(config_dir),
                    "host": {"os": compat.host_os(), "arch": compat.host_arch()}, "scan": data}
@@ -139,14 +162,43 @@ def cmd_scan(args, ide_info, config_dir):
     lines = ["DevEco Studio %s  build=%s  (%s/%s)" % (
         ide_info.get("version") or "?", data["build_short"], compat.host_os(), compat.host_arch()),
         "插件目录: %s" % data["plugins_dir"], ""]
-    lines.append("共 %d 个用户插件，%d 个不兼容：" % (data["total"], len(data["incompatible"])))
-    for r in data["incompatible"]:
-        lines.append("  ⚠ %-32s %s  (%s ~ %s)  %s" % (
-            r["name"], r.get("version") or "?", r.get("since") or "—",
-            r.get("until") or "无上限", r["reason"]))
+    suffix = "，日志确认" if data["loaded_known"] else "（未读到最近一次启动的加载列表）"
+    lines.append("共 %d 个插件目录，%d 个生效%s。" % (data["total"], data["effective"], suffix))
+    if data["incompatible"]:
+        lines.append("")
+        lines.append("声明区间不兼容 %d 个（含自带同 id 的残留副本）："
+                     % len(data["incompatible"]))
+        for r in data["incompatible"]:
+            tags = []
+            if r.get("bundled"):
+                tags.append("与 IDE 自带插件同 id")
+            if r.get("enabled") is False:
+                tags.append("已禁用")
+            lines.append("  ⚠ %-32s %s  (%s ~ %s)  %s%s" % (
+                r["name"], r.get("version") or "?", r.get("since") or "—",
+                r.get("until") or "无上限", r["reason"],
+                "  [%s]" % "，".join(tags) if tags else ""))
     if data["unknown"]:
         lines.append("")
         lines.append("无法识别 %d 个：%s" % (len(data["unknown"]), ", ".join(r["dir_name"] for r in data["unknown"])))
+    disabled = [r for r in data["plugins"] if r.get("enabled") is False]
+    if disabled:
+        lines.append("")
+        lines.append("已禁用 %d 个：%s" % (
+            len(disabled), "，".join("%s（%s）" % (r["name"], r.get("xml_id") or r["dir_name"])
+                                    for r in disabled)))
+    if args.loaded and data["loaded_known"]:
+        lines.append("")
+        lines.append("运行层（最近一次启动，来自 %s）：" % Path(data["loaded_source"]).name)
+        for r in data["plugins"]:
+            off = "（已禁用）" if r.get("enabled") is False else ""
+            lines.append("  [%-8s] %s%s %s" % (
+                report.LOADED_LABEL.get(r.get("loaded"), "—"), r["name"], off,
+                r.get("version") or ""))
+    elif not data["loaded_known"]:
+        lines.append("")
+        lines.append("提示：日志里没有 Loaded custom/bundled plugins 列表，"
+                     "生效数只能按去重计算。")
     _emit("\n".join(lines), args.out)
     return 0
 
@@ -192,6 +244,16 @@ def cmd_rollback(args, ide_info, config_dir):
     return 0
 
 
+def _hit_tag(hit):
+    tags = []
+    if hit.get("baseline") == "new":
+        tags.append("新增")
+    elif hit.get("baseline") == "existing":
+        tags.append("既存")
+    tags.append(report.SEVERITY_LABEL.get(hit["severity"], hit["severity"]))
+    return "[%s]" % "/".join(tags)
+
+
 def cmd_post_check(args, ide_info, config_dir):
     rows = ide.scan(ide_info, config_dir)["plugins"]
     user_ids = {r["xml_id"] for r in rows if r.get("xml_id")}
@@ -206,30 +268,61 @@ def cmd_post_check(args, ide_info, config_dir):
         print("  - %s%s" % (f, "（从第 %s 行起）" % start if start else ""))
     print("")
 
-    actionable = [h for h in res["hits"] if h["user_plugin"] is not False]
-    noise = [h for h in res["hits"] if h["user_plugin"] is False]
-    if actionable:
-        print("发现 %d 条可疑的插件加载异常：" % len(actionable))
-        for h in actionable:
-            print("  %s:%s  %s" % (Path(h["log"]).name, h["line"], h["text"]))
-        print("")
-        print("如确认由本次安装导致，可运行: doctor.py rollback --yes")
-    elif not res["hits"]:
+    hits = res["hits"]
+    if not hits:
         print("未发现插件加载异常。")
+        return 0
 
+    counts = report.summarise(hits)
+    print("按级别统计（共 %d 条%s）：" % (
+        len(hits), "" if res["baseline_available"] else "，日志里没有上一会话基线"))
+    for sev in report.SEVERITY_ORDER:
+        c = counts[sev]
+        split = ""
+        if res["baseline_available"]:
+            split = "（新增 %d / 既存 %d）" % (c["new"], c["existing"])
+        print("  %s %d 条%s" % (report.SEVERITY_LABEL[sev], c["total"], split))
+
+    # Only load/dependency failures can justify a rollback. Deprecation
+    # warnings are counted, then left alone unless --all-hits is requested.
+    blocking = [h for h in hits
+                if h["severity"] in report.BLOCKING_SEVERITIES
+                and h["user_plugin"] is not False]
+    if blocking:
+        print("")
+        print("需关注的加载异常 %d 条：" % len(blocking))
+        for h in blocking:
+            print("  %s:%s  %s  %s" % (
+                Path(h["log"]).name, h["line"], _hit_tag(h), h["text"]))
+
+    noise = [h for h in hits if h["user_plugin"] is False]
     if noise:
         ids = sorted({h["plugin"] for h in noise if h["plugin"]})
+        print("")
         print("另有 %d 条来自内置/平台插件，与用户插件安装无关（%s）。"
               % (len(noise), ", ".join(ids) if ids else "无插件标记"))
-        if args.all_hits:
-            for h in noise:
-                print("  %s:%s  %s" % (Path(h["log"]).name, h["line"], h["text"]))
+
+    if args.all_hits:
+        print("")
+        print("全部命中：")
+        for h in hits:
+            print("  %s:%s  %s  %s" % (
+                Path(h["log"]).name, h["line"], _hit_tag(h), h["text"]))
+
+    print("")
+    if report.needs_rollback(hits):
+        print("如确认由本次安装导致，可运行: doctor.py rollback --yes")
+    elif blocking:
+        print("以上加载异常在本次安装前已存在（既存），暂不建议回滚。")
+    else:
+        print("没有会阻止插件加载的命中；弃用告警不会改变运行行为。")
     return 0
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="DevEco Studio 插件兼容性检查与升级")
-    ap.add_argument("command", choices=["scan", "plan", "install", "rollback", "post-check"])
+    ap.add_argument("command",
+                    choices=["scan", "plan", "install", "rollback", "post-check", "self-test"])
     ap.add_argument("--ide", help="DevEco Studio 安装路径")
     ap.add_argument("--config", help="配置目录（含 plugins/）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
@@ -239,10 +332,18 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="只打印计划，不动文件")
     ap.add_argument("--include-disabled", action="store_true", help="连已禁用的插件一起升级")
     ap.add_argument("--backup", help="rollback 时指定备份目录（默认取最新）")
+    ap.add_argument("--loaded", action="store_true",
+                    help="scan 时逐行列出最近一次启动的实际加载方（用户插件/IDE 自带/未加载）")
     ap.add_argument("--all-logs", action="store_true", help="post-check 时连同其他版本的日志一起查")
-    ap.add_argument("--all-hits", action="store_true", help="post-check 时连内置插件的告警也逐条列出")
+    ap.add_argument("--all-hits", action="store_true", help="post-check 时逐条展开所有级别（含弃用告警与内置插件）")
     ap.add_argument("--timeout", type=int, default=25)
     args = ap.parse_args(argv)
+
+    # Deliberately before IDE discovery: the self-test must work on a machine
+    # with neither an installed IDE nor a usable system Python alias.
+    if args.command == "self-test":
+        import test_compat
+        return test_compat.main()
 
     ide_info = ide.find_ide(args.ide)
     config_dir = ide.find_config(ide_info, args.config)

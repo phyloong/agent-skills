@@ -2,7 +2,8 @@
 """Offline contract test for the plugin doctor — no network, no installed IDE.
 
 Run after touching any decision logic:
-    python3 scripts/test_compat.py
+    ../run.sh self-test          # macOS / Linux
+    ..\run.cmd self-test         # Windows
 
 Covers the places where a silent bug would either corrupt a user's IDE or hand
 them a confidently wrong verdict: build-range evaluation, platform-variant
@@ -38,19 +39,38 @@ def section(title):
     print("\n== %s" % title)
 
 
+def patch_log_layout(root):
+    """Pin the log layout so tests do not depend on the host OS.
+
+    `ide.log_file` is deliberately platform-specific (Windows nests under
+    `log/`); the tests build one flat layout and must override the resolver, not
+    re-implement the platform rules.
+    """
+    original = (ide.log_root, ide.log_file, ide.log_glob)
+    ide.log_root = lambda system=None, env=None, home=None: root
+    ide.log_file = lambda data_dir, system=None, env=None, home=None: root / data_dir / "idea.log"
+    ide.log_glob = lambda system=None: "*/idea.log"
+    return original
+
+
+def restore_log_layout(original):
+    ide.log_root, ide.log_file, ide.log_glob = original
+
+
 PLUGIN_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <idea-plugin>
   <id>%s</id>
-  <name>Demo</name>
+  <name>%s</name>
   <version>%s</version>
   <idea-version since-build="%s"%s/>
 </idea-plugin>
 """
 
 
-def make_plugin_xml(xml_id, version, since, until=None):
+def make_plugin_xml(xml_id, version, since, until=None, name="Demo"):
     until_attr = ' until-build="%s"' % until if until else ""
-    return PLUGIN_XML % (xml_id.encode(), version.encode(), since.encode(), until_attr.encode())
+    return PLUGIN_XML % (xml_id.encode(), name.encode(), version.encode(),
+                         since.encode(), until_attr.encode())
 
 
 def update(uid, version, since, until="", cdate="100", channel="", **kw):
@@ -73,6 +93,21 @@ def test_version_algebra():
     check("strip_product_code('')", compat.strip_product_code(""), "")
     check("short_build('261.23567.138.36')", compat.short_build("261.23567.138.36"), "261.23567")
     check("cmp_ver padded", compat.cmp_ver((261, 23567), (261, 23567, 0, 0)), 0)
+
+    # The no-downgrade check may only order versions from the same numeric
+    # family; cross-scheme strings are not comparable.
+    check("same family is comparable", compat.versions_comparable("600.3.6+261", "600.3.4+261"), True)
+    check("variant suffix is comparable",
+          compat.versions_comparable("1.7.1-243", "1.20.0-261-macos-arm64"), True)
+    check("different majors in the same scheme are comparable",
+          compat.versions_comparable("2.0.0", "1.0.0"), True)
+    check("year vs year is comparable",
+          compat.versions_comparable("2024.1", "2025.2"), True)
+    check("year vs build scheme is not comparable",
+          compat.versions_comparable("2025.3.9", "261.22158.185"), False)
+    check("empty is not comparable", compat.versions_comparable("", "1.0"), False)
+    check("non-version text is not comparable",
+          compat.versions_comparable("nightly", "1.0"), False)
 
 
 # ------------------------------------------------------------------ build range
@@ -150,6 +185,71 @@ def test_decide_status():
     check("ACTIONABLE covers all mutating states",
           sorted(compat.ACTIONABLE), ["outdated", "reinstall", "upgrade"])
 
+    # Regression: target is None used to be checked before the local verdict,
+    # so an unreadable descriptor on an off-market plugin became no-compatible.
+    check("unreadable descriptor beats market absence",
+          compat.decide_status(None, None, None, on_market=False)[0], "unknown")
+
+    # A bundled id is never upgraded from the marketplace: the IDE already owns
+    # that id, and installing a marketplace copy would shadow it.
+    check("bundled + local incompatible + bundled compatible -> stale-copy",
+          compat.decide_status(bad, "6.1.1.300", None, bundled={"compatible": True})[0],
+          "stale-copy")
+    check("bundled verdict wins over a marketplace target",
+          compat.decide_status(bad, "6.1.1.300", {"version": "9.9"},
+                               bundled={"compatible": True})[0], "stale-copy")
+    got = compat.decide_status(bad, "6.1.1.300", None,
+                               bundled={"compatible": True}, loaded="custom")
+    check("stale-copy notes that the user copy is the one loading",
+          "当前在加载" in got[1], True)
+    got = compat.decide_status(bad, "6.1.1.300", None,
+                               bundled={"compatible": True}, loaded="bundled")
+    check("stale-copy keeps the bundled-provides wording otherwise",
+          "实际由自带版本提供" in got[1], True)
+    check("BundledCopy value is accepted",
+          compat.decide_status(bad, "1.0", None,
+                               bundled=compat.BundledCopy(compatible=True))[0],
+          "stale-copy")
+    check("stale-copy is not actionable", "stale-copy" in compat.ACTIONABLE, False)
+    got = compat.decide_status(bad, "1.0", None, bundled={"compatible": False})
+    check("bundled and also incompatible -> no-compatible", got[0], "no-compatible")
+    check("no-compatible explains the bundled copy", "自带版本" in got[1], True)
+    check("bundled but unreadable -> stale-copy with caveat",
+          compat.decide_status(bad, "1.0", None, bundled=True)[0], "stale-copy")
+    check("bundled + local compatible -> ok",
+          compat.decide_status(good, "1.0", None, bundled={"compatible": True})[0], "ok")
+
+    # When the market is absent but the id is not bundled, say so softly and
+    # still return not-on-market.
+    got = compat.decide_status(bad, version, None, bundled=False, on_market=False)
+    check("not bundled + off-market -> not-on-market", got[0], "not-on-market")
+    check("off-market wording is softened", "自编译" in got[1], True)
+
+    # The marketplace target is the newest compatible update, but never
+    # downgrade a working local copy that is newer than it.
+    check("newer local is not downgraded",
+          compat.decide_status(good, "2.0.0", {"version": "1.0.0"})[0], "ok")
+    check("older local is still outdated",
+          compat.decide_status(good, "1.0.0", {"version": "2.0.0"})[0], "outdated")
+    # Cross-scheme strings are not ordered; fall back to the normal verdict
+    # instead of keeping an old copy based on a meaningless comparison.
+    check("cross-scheme local version is not treated as newer",
+          compat.decide_status(good, "2025.3.9", {"version": "261.22158.185"})[0],
+          "outdated")
+
+
+def test_id_similarity():
+    section("near-miss plugin ids")
+    disabled = "com.huawei.intelligent-coding-assistant"
+    codegenie = "com.huawei.deveco.intelligent-assistant"
+    check("CodeGenie and the disabled id are near",
+          compat.id_similarity(disabled, codegenie) >= 0.5, True)
+    check("unrelated ids are not near",
+          compat.id_similarity("org.toml.lang", "com.github.copilot") >= 0.5, False)
+    check("exact id scores 1.0", compat.id_similarity(codegenie, codegenie), 1.0)
+    check("substring scores high",
+          compat.id_similarity("com.foo", "com.foo.bar"), 0.9)
+
 
 # ------------------------------------------------------------------ marketplace
 
@@ -168,10 +268,17 @@ def test_best_update():
     unlisted = [update(5, "261.1", "261", "", listed=False)]
     check("unlisted excluded", market.best_update(unlisted, build), None)
 
+    # Several compatible updates in one batch: always the newest (highest cdate),
+    # never the first in API order.
+    mixed = [update(6, "261.1", "261", "", cdate="100"),
+             update(7, "261.9", "261", "", cdate="300"),
+             update(8, "261.5", "261", "", cdate="200")]
+    check("picks newest compatible in a batch", market.best_update(mixed, build)["id"], 7)
+
 
 def _fake_updates(pages, page_size=100):
-    def fake(plugin_id, size=page_size, offset=0, timeout=25):
-        idx = offset // size if size else 0
+    def fake(plugin_id, size=page_size, page=1, timeout=25):
+        idx = page - 1
         return pages[idx] if 0 <= idx < len(pages) else []
     return fake
 
@@ -204,17 +311,46 @@ def test_find_best_paging():
         check("page budget hit is NOT exhausted", meta["exhausted"], False)
         check("page budget hit scanned 200", meta["scanned"], 200)
 
-        # A plugin that already has a compatible build must not trigger paging.
-        calls = []
+        # A compatible build on page 1 does not stop the scan: the feed is not
+        # strictly cdate-sorted, so a later page can still win.
+        page1_hit = [update(4000 + i, "261.%d" % i, "261", "261.*", cdate=str(100 - i))
+                     for i in range(100)]
+        market.updates = _fake_updates([page1_hit, []])
+        found, meta = market.find_best(1, build)
+        check("first-hit page still returned", (found or {}).get("id"), 4000)
+        check("continues past the first hit", meta["scanned"], 100)
 
-        def counting(plugin_id, size=100, offset=0, timeout=25):
-            calls.append(offset)
-            return [update(4000, "261.1", "261", "261.*", cdate="1")]
-        market.updates = counting
-        market.find_best(1, build)
-        check("stops after first hit", calls, [0])
+        # The newest compatible build may be on a later page even when page 1
+        # already has one.
+        page_a = [update(5000 + i, "261.%d" % i, "261", "261.*", cdate=str(100 - i))
+                  for i in range(100)]
+        page_b = [update(6000 + i, "261.99.%d" % i, "261", "261.*", cdate=str(900 - i))
+                  for i in range(100)]
+        market.updates = _fake_updates([page_a, page_b, []])
+        found, meta = market.find_best(1, build)
+        check("newest compatible across pages", (found or {}).get("id"), 6000)
+        check("scans both pages", meta["scanned"], 200)
     finally:
         market.updates = original
+
+
+def test_updates_query_contract():
+    section("marketplace paging query")
+    original = market.http_json
+    seen = []
+
+    def capture(url, timeout=25):
+        seen.append(url)
+        return []
+    try:
+        market.http_json = capture
+        market.updates(123, size=50, page=3)
+    finally:
+        market.http_json = original
+    check("uses the page parameter", "page=3" in seen[0], True)
+    # Regression: the server ignores `offset`, so every "next page" would
+    # silently return page 1 and the scan could never reach older builds.
+    check("does not send offset", "offset=" in seen[0], False)
 
 
 # ------------------------------------------------------------------ descriptors
@@ -332,41 +468,170 @@ def test_scan_and_only():
         check("--only by dir name", [r["dir_name"] for r in by_dir["plugins"]], ["gittoolbox"])
 
 
+def test_bundled_same_id():
+    section("bundled same-id detection")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        cfg = root / "cfg"
+        cfg.mkdir()
+        (cfg / "bundled_plugins.txt").write_text(
+            "# bundled plugins, one per line\n"
+            "com.huawei.deveco.intelligent-assistant|AI\n"
+            "com.huawei.cangjie-support-plugin|Language\n"
+            "\n", encoding="utf-8")
+        ids = ide.bundled_ids(cfg)
+        check("reads the first pipe field", sorted(ids),
+              ["com.huawei.cangjie-support-plugin", "com.huawei.deveco.intelligent-assistant"])
+        check("not-listed id is not bundled", "com.intellij.plugins.vscodekeymap" in ids, False)
+
+        install = root / "install"
+        pdir = install / "plugins" / "codegenie-plugin" / "META-INF"
+        pdir.mkdir(parents=True)
+        (pdir / "plugin.xml").write_bytes(make_plugin_xml(
+            "com.huawei.deveco.intelligent-assistant", "26.0.0.851", "223.0", "261.*",
+            name="CodeGenie"))
+        ide_info = {"install": str(install), "resource_root": str(install),
+                    "build_num": "261.23567"}
+        meta = ide.bundled_meta(ide_info, "com.huawei.deveco.intelligent-assistant")
+        check("reads bundled version", meta["version"], "26.0.0.851")
+        check("bundled range is re-judged", meta["compatible"], True)
+        check("unknown bundled id -> None", ide.bundled_meta(ide_info, "x.y"), None)
+
+        # A stale bundled copy (upper bound on an older branch) must not be
+        # reported as compatible; this is the "no-compatible, wait for IDE" arm.
+        stale_install = root / "stale"
+        spdir = stale_install / "plugins" / "old" / "META-INF"
+        spdir.mkdir(parents=True)
+        (spdir / "plugin.xml").write_bytes(make_plugin_xml("a.old", "1.0", "223", "243.*"))
+        stale_info = {"install": str(stale_install), "resource_root": str(stale_install),
+                      "build_num": "261.23567"}
+        check("stale bundled copy is incompatible",
+              ide.bundled_meta(stale_info, "a.old")["compatible"], False)
+
+        # Descriptor only inside <dir>/lib/*.jar: the bounded lookup must find
+        # it without recursing through the whole plugin tree.
+        libdir = install / "plugins" / "jarred-plugin" / "lib"
+        libdir.mkdir(parents=True)
+        with zipfile.ZipFile(libdir / "jarred-26.0.jar", "w") as z:
+            z.writestr("META-INF/plugin.xml",
+                       make_plugin_xml("a.jarred", "26.0.0.1", "223", "261.*"))
+        jarred = ide.bundled_meta(ide_info, "a.jarred")
+        check("finds bundled descriptor in lib/*.jar", jarred["version"], "26.0.0.1")
+        check("lib/*.jar verdict is re-judged", jarred["compatible"], True)
+
+        # A caller that already knows the id is bundled still gets a verdict
+        # when the descriptor cannot be read, instead of "not bundled".
+        missing = ide.bundled_meta(ide_info, "a.missing", assume_present=True)
+        check("assume_present yields an unknown verdict", missing["compatible"], None)
+
+        # macOS layout: <app>/Contents/plugins, not Contents/Resources/plugins.
+        mac = {"resource_root": str(root / "DevEco.app" / "Contents" / "Resources")}
+        check("macOS bundled dir", str(ide.plugins_install_dir(mac)),
+              str(root / "DevEco.app" / "Contents" / "plugins"))
+
+        # The contract the report relies on: bundled=True + bundled copy
+        # compatible -> stale-copy; bundled=False -> not-on-market preserved.
+        check("bundled incompatible local copy becomes stale-copy",
+              compat.decide_status(False, "6.1.1.300", None, bundled=meta)[0], "stale-copy")
+        check("non-bundled missing plugin stays not-on-market",
+              compat.decide_status(False, "1.0", None, bundled=False, on_market=False)[0],
+              "not-on-market")
+
+
+def test_effective_and_loaded():
+    section("effective count and loaded scopes")
+    with tempfile.TemporaryDirectory() as td:
+        cfg = Path(td) / "cfg"
+        plugins = cfg / "plugins"
+        for name, xml_id, display in (
+                ("toml", "org.toml.lang", "Toml"),
+                ("toml-copy", "org.toml.lang", "Toml"),
+                ("codegenie", "com.huawei.deveco.intelligent-assistant", "CodeGenie"),
+                ("legacy", "a.legacy", "Legacy")):
+            d = plugins / name / "META-INF"
+            d.mkdir(parents=True)
+            (d / "plugin.xml").write_bytes(make_plugin_xml(xml_id, "1.0", "241", name=display))
+        (cfg / "bundled_plugins.txt").write_text(
+            "com.huawei.deveco.intelligent-assistant|AI\n", encoding="utf-8")
+        ide_info = {"build_num": "261.23567", "build_full": "DS-261.23567",
+                    "data_dir": "DevEcoStudio26.0", "install": str(cfg),
+                    "resource_root": str(cfg)}
+
+        data = ide.scan(ide_info, cfg)
+        check("dedupes by xmlId without a log", data["effective"], 3)
+        check("total still counts directories", data["total"], 4)
+        check("loaded is unknown without a log", data["plugins"][0]["loaded"], None)
+
+        loaded = {"custom": ["Toml"], "bundled": ["CodeGenie"],
+                  "from": str(cfg / "idea.log")}
+        data = ide.scan(ide_info, cfg, loaded=loaded)
+        by_dir = {r["dir_name"]: r for r in data["plugins"]}
+        check("custom scope", by_dir["toml"]["loaded"], "custom")
+        check("bundled scope", by_dir["codegenie"]["loaded"], "bundled")
+        check("unloaded residue scope", by_dir["legacy"]["loaded"], "none")
+        check("bundled flag is set", by_dir["codegenie"]["bundled"], True)
+        check("effective excludes residues", data["effective"], 1)
+        check("log source is reported", data["loaded_known"], True)
+
+
+def test_loaded_lists_parsing():
+    section("loaded plugin lists from the log")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        logdir = root / "DevEcoStudio26.0"
+        logdir.mkdir()
+        (logdir / "idea.log").write_text("\n".join([
+            "2026-10-30 12:00:00,000 [  1] INFO - AppStarter - IDE: DevEco Studio (build #DS-261.1)",
+            "2026-10-30 12:00:01,000 [  1] INFO - Loaded custom plugins: Toml (261.22158), Other (1.0)",
+            "2026-10-30 12:00:01,001 [  1] INFO - Loaded bundled plugins: CodeGenie (26.0.0.851)",
+        ]), encoding="utf-8")
+        original = patch_log_layout(root)
+        try:
+            loaded = report.loaded_lists({"data_dir": "DevEcoStudio26.0"}, logdir)
+        finally:
+            restore_log_layout(original)
+        check("parses custom names", loaded["custom"], ["Toml", "Other"])
+        check("parses bundled names", loaded["bundled"], ["CodeGenie"])
+        check("records the source log", Path(loaded["from"]).name, "idea.log")
+
+
 # ------------------------------------------------------------------ platform paths
 
 def test_platform_paths():
     section("platform paths")
     home = "/Users/tester"
+    # Compare Path objects, not strings: on Windows `Path("/Users/x")` renders
+    # with backslashes, which is the same path and must not fail the test.
     check("mac config root",
-          str(ide.config_root(system="darwin", env={}, home=home)),
-          "/Users/tester/Library/Application Support/Huawei")
+          Path(str(ide.config_root(system="darwin", env={}, home=home))),
+          Path("/Users/tester/Library/Application Support/Huawei"))
     check("mac cache root",
-          str(ide.cache_root(system="darwin", env={}, home=home)),
-          "/Users/tester/.cache/buddy_cn/deveco-plugin-doctor")
+          Path(str(ide.cache_root(system="darwin", env={}, home=home))),
+          Path("/Users/tester/.cache/buddy_cn/deveco-plugin-doctor"))
 
     wenv = {"APPDATA": "/w/Roaming", "LOCALAPPDATA": "/w/Local"}
     whome = "/w/Users/t"
     check("win config roots: roaming then local",
-          [str(p) for p in ide.config_roots(system="win32", env=wenv, home=whome)],
-          ["/w/Roaming/Huawei", "/w/Local/Huawei"])
+          [Path(str(p)) for p in ide.config_roots(system="win32", env=wenv, home=whome)],
+          [Path("/w/Roaming/Huawei"), Path("/w/Local/Huawei")])
     check("win cache uses LOCALAPPDATA",
-          str(ide.cache_root(system="win32", env=wenv, home=whome)),
-          "/w/Local/deveco-plugin-doctor")
+          Path(str(ide.cache_root(system="win32", env=wenv, home=whome))),
+          Path("/w/Local/deveco-plugin-doctor"))
     check("BUDDY_CACHE overrides the platform default",
-          str(ide.cache_root(system="win32", env={"BUDDY_CACHE": "/c"}, home=whome)),
-          "/c/deveco-plugin-doctor")
+          Path(str(ide.cache_root(system="win32", env={"BUDDY_CACHE": "/c"}, home=whome))),
+          Path("/c/deveco-plugin-doctor"))
 
-    # The log layout differs per platform. A single wrong '/log' segment makes
+    # The log layout differs per platform. A single wrong 'log' segment makes
     # post-check find nothing and report a clean bill of health, which is worse
     # than crashing - so this assertion is the point of the test.
-    mac_log = str(ide.log_file("DevEcoStudio26.0", system="darwin", env={}, home=home))
-    win_log = str(ide.log_file("DevEcoStudio26.0", system="win32", env=wenv, home=whome))
+    mac_log = ide.log_file("DevEcoStudio26.0", system="darwin", env={}, home=home)
+    win_log = ide.log_file("DevEcoStudio26.0", system="win32", env=wenv, home=whome)
     check("mac log sits directly under the version dir", mac_log,
-          "/Users/tester/Library/Logs/Huawei/DevEcoStudio26.0/idea.log")
+          Path("/Users/tester/Library/Logs/Huawei/DevEcoStudio26.0/idea.log"))
     check("win log nests under a log/ dir", win_log,
-          "/w/Local/Huawei/DevEcoStudio26.0/log/idea.log")
-    check("mac log has no log segment", "/log/" in mac_log, False)
-    check("win log has a log segment", "/log/" in win_log, True)
+          Path("/w/Local/Huawei/DevEcoStudio26.0/log/idea.log"))
+    check("mac log has no log segment", "log" in mac_log.parts, False)
+    check("win log has a log segment", "log" in win_log.parts, True)
     check("glob matches the platform layout",
           (ide.log_glob(system="darwin"), ide.log_glob(system="win32")),
           ("*/idea.log", "*/log/idea.log"))
@@ -439,9 +704,8 @@ def test_post_check_window():
         (other / "idea.log").write_text("2026-05-01 00:00:00,000 INFO - PluginException: other version",
                                         encoding="utf-8")
 
-        original = ide.log_root
+        original = patch_log_layout(root)
         try:
-            ide.log_root = lambda system=None, env=None, home=None: root
             res = report.post_check({"data_dir": "DevEcoStudio26.0"}, logdir)
             check("only the current version's log", len(res["checked"]), 1)
             check("stale failure ignored", len(res["hits"]), 3)
@@ -461,7 +725,70 @@ def test_post_check_window():
             check("--all-logs opts in to other versions", len(res_all["checked"]), 2)
             check("no duplicate entries", len(set(res_all["checked"])), len(res_all["checked"]))
         finally:
-            ide.log_root = original
+            restore_log_layout(original)
+
+
+def test_post_check_severity_and_baseline():
+    section("post-check severity and baseline")
+    check("migrate notice is a deprecation",
+          report.classify("PluginException: Migrate A to ProjectActivity"), "deprecation")
+    check("explicit load failure beats a deprecated mention",
+          report.classify("Failed to load plugin X: deprecated API"), "load-failure")
+    check("explicit load failure beats a Migrate mention",
+          report.classify("Failed to load plugin X: Migrate Y to ProjectActivity"),
+          "load-failure")
+    check("missing dependency", report.classify("Plugin X requires plugin Y"), "missing-dependency")
+
+    dep = ("com.intellij.diagnostic.PluginException: Migrate %s to ProjectActivity "
+           "[Plugin: com.huawei.cangjie-support-plugin]")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        logdir = root / "DevEcoStudio26.0"
+        logdir.mkdir()
+        (logdir / "idea.log").write_text("\n".join([
+            # Previous start: the same class of deprecation already existed.
+            "2026-10-29 10:00:00,000 [  1] INFO - AppStarter - IDE: DevEco Studio (build #DS-261.1)",
+            "2026-10-29 10:00:05,000 [  2] ERROR - " + (dep % "OldActivity"),
+            "2026-10-30 12:00:00,000 [  1] INFO - AppStarter - IDE: DevEco Studio (build #DS-261.1)",
+            # Different class name, same signature: must be 既存, not a regression.
+            "2026-10-30 12:00:05,000 [  2] ERROR - " + (dep % "CangjieStartupActivity"),
+            "2026-10-30 12:00:06,000 [  2] ERROR - " + (dep % "CangjieEditorActivity"),
+            # Real failure introduced by the install.
+            "2026-10-30 12:00:07,000 [  2] ERROR - Failed to load plugin Toml [Plugin: org.toml.lang]",
+            "2026-10-30 12:00:08,000 [  2] ERROR - Plugin 'X' requires plugin 'Y' to be installed "
+            "[Plugin: org.toml.lang]",
+            # Untagged deprecation chatter is not a plugin hit.
+            "2026-10-30 12:00:09,000 [  2] INFO - some deprecated API was used",
+        ]), encoding="utf-8")
+
+        original = patch_log_layout(root)
+        try:
+            res = report.post_check({"data_dir": "DevEcoStudio26.0"}, logdir,
+                                    user_ids={"org.toml.lang"})
+        finally:
+            restore_log_layout(original)
+
+    check("baseline is available", res["baseline_available"], True)
+    check("untagged deprecated chatter ignored", len(res["hits"]), 4)
+
+    deprecations = [h for h in res["hits"] if h["severity"] == "deprecation"]
+    failures = [h for h in res["hits"] if h["severity"] == "load-failure"]
+    deps = [h for h in res["hits"] if h["severity"] == "missing-dependency"]
+    check("two deprecations classified", len(deprecations), 2)
+    check("both deprecations are existing",
+          sorted(h["baseline"] for h in deprecations), ["existing", "existing"])
+    check("load failure classified", len(failures), 1)
+    check("load failure is new", failures[0]["baseline"], "new")
+    check("dependency failure classified", len(deps), 1)
+
+    counts = report.summarise(res["hits"])
+    check("deprecation summary counts existing", counts["deprecation"]["existing"], 2)
+    check("load summary counts new", counts["load-failure"]["new"], 1)
+    check("dependencies are blocking", report.needs_rollback(deps), True)
+    check("deprecations alone do not trigger rollback",
+          report.needs_rollback(deprecations), False)
+    check("existing failures do not trigger rollback",
+          report.needs_rollback([dict(failures[0], baseline="existing")]), False)
 
 
 # ------------------------------------------------------------------ rendering
@@ -473,36 +800,62 @@ def test_render():
         "build": "261.23567.138.36.2600851",
         "build_short": "261.23567",
         "host": {"os": "macos", "arch": "arm64"},
-        "scan": {"plugins_dir": "/tmp/plugins"},
+        "scan": {"plugins_dir": "/tmp/plugins", "effective": 4, "loaded_known": True,
+                 "disabled": ["com.huawei.intelligent-coding-assistant"]},
         "errors": [],
         "actions": [
             {"name": "Toml", "xml_id": "org.toml.lang", "dir_name": "toml", "version": "243.23654.183",
              "since": "243.23654", "until": "243.*", "compatible": False, "status": "upgrade",
-             "enabled": True, "target": {"version": "261.22158.185"}, "action": "本地版本不兼容"},
+             "enabled": True, "loaded": "custom", "target": {"version": "261.22158.185"},
+             "action": "本地版本不兼容"},
             {"name": "Copilot", "xml_id": "com.github.copilot", "dir_name": "copilot",
-             "version": "1.7.1-243", "since": "243.0", "until": None, "compatible": True, "status": "outdated",
-             "enabled": False, "target": {"version": "1.20.0-261-macos-arm64"}, "action": "本地可用但落后"},
+             "version": "1.7.1-243", "since": "243.0", "until": None, "compatible": True,
+             "status": "outdated", "enabled": False, "loaded": "custom",
+             "target": {"version": "1.20.0-261-macos-arm64"}, "action": "本地可用但落后"},
             {"name": "Broken", "xml_id": "a.broken", "dir_name": "broken", "version": "1.0",
              "since": "243", "until": "243.*", "compatible": False, "status": "reinstall",
-             "enabled": True, "target": {"version": "1.0"}, "action": "建议重装"},
+             "enabled": True, "loaded": "none", "target": {"version": "1.0"}, "action": "建议重装"},
+            {"name": "CodeGenie", "xml_id": "com.huawei.deveco.intelligent-assistant",
+             "dir_name": "codegenie", "version": "6.1.1.300", "since": "243", "until": "243.*",
+             "compatible": False, "status": "stale-copy", "enabled": True, "loaded": "bundled",
+             "target": None, "action": "用户目录残留副本"},
         ],
     }
     md = report.render_markdown(data)
     check("has header", "插件兼容性报告" in md, True)
-    check("counts by verdict not status", "**2 个不兼容**" in md, True)
+    check("counts by verdict not status", "**2 个待处理的不兼容插件**" in md, True)
+    check("stale copy is called out", "1 个为自带同 id 残留副本" in md, True)
     check("reinstall is labelled", "需重装" in md, True)
-    check("marks disabled", "已禁用" in md, True)
+    check("renders the disabled column", "| 已禁用 |" in md, True)
+    check("renders the runtime column", "| 运行层 |" in md, True)
     check("renders no-until", "无上限" in md, True)
+    check("warns about the near-miss disabled id", "不是同一个插件" in md, True)
+    check("stale copy does not get a warning marker", "自带同 id（残留副本） ⚠" in md, False)
 
     data["actions"][0]["history_truncated"] = True
-    check("warns on truncated history", "历史版本列表未取完" in report.render_markdown(data), True)
+    md_trunc = report.render_markdown(data)
+    check("warns when a truncated scan may have missed a newer target",
+          "更新历史未取完" in md_trunc, True)
+    check("says the selected target may not be the newest",
+          "所选目标可能不是最新兼容版" in md_trunc, True)
+    data["actions"].append({
+        "name": "NoCompat", "xml_id": "a.nocompat", "dir_name": "nocompat",
+        "version": "1.0", "since": "243", "until": "243.*", "compatible": False,
+        "status": "no-compatible", "enabled": True, "target": None,
+        "action": "等上游", "history_truncated": True,
+    })
+    check("warns on truncated history for a negative verdict as well",
+          "无兼容版」的结论也可能不完整" in report.render_markdown(data), True)
 
 
 def main():
     for fn in (test_version_algebra, test_build_range, test_variants, test_decide_status,
-               test_best_update, test_find_best_paging, test_plugin_xml, test_descriptor_discovery,
-               test_artifact_verification, test_scan_and_only, test_platform_paths,
-               test_post_check_window, test_render):
+               test_id_similarity, test_best_update, test_find_best_paging,
+               test_updates_query_contract, test_plugin_xml,
+               test_descriptor_discovery, test_artifact_verification, test_scan_and_only,
+               test_bundled_same_id, test_effective_and_loaded, test_loaded_lists_parsing,
+               test_platform_paths, test_post_check_window, test_post_check_severity_and_baseline,
+               test_render):
         fn()
     print("")
     if FAILED:
