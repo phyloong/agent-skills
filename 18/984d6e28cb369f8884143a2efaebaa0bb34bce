@@ -1,0 +1,38 @@
+.gitignore
+  h_653477de2081ea 27-30
+AGENTS.md
+  h_653477de2081ea 5,33
+README.md
+  h_653477de2081ea 67
+skills/deveco-plugin-doctor/SKILL.md
+  h_653477de2081ea 1-184
+skills/deveco-plugin-doctor/references/compat-rules.md
+  h_653477de2081ea 1-97
+skills/deveco-plugin-doctor/references/marketplace-api.md
+  h_653477de2081ea 1-118
+skills/deveco-plugin-doctor/scripts/compat.py
+  h_653477de2081ea 1-232
+skills/deveco-plugin-doctor/scripts/doctor.py
+  h_653477de2081ea 1-263
+skills/deveco-plugin-doctor/scripts/ide.py
+  h_653477de2081ea 1-258
+skills/deveco-plugin-doctor/scripts/installer.py
+  h_653477de2081ea 1-230
+skills/deveco-plugin-doctor/scripts/market.py
+  h_653477de2081ea 1-117
+skills/deveco-plugin-doctor/scripts/report.py
+  h_653477de2081ea 1-146
+skills/deveco-plugin-doctor/scripts/test_compat.py
+  h_653477de2081ea 1-518
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "18984d6e28cb369f8884143a2efaebaa0bb34bce",
+  "prompts": {},
+  "humans": {
+    "h_653477de2081ea": {
+      "author": "Phyloong X <phyloong@outlook.com>"
+    }
+  }
+}
