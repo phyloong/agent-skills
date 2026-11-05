@@ -1,0 +1,18 @@
+skills/gitcode-pr-review/scripts/gitcode_common.py
+  h_ee8a6db81c66e8 65-68,71,73-74
+skills/gitcode-pr-review/scripts/pr-comment.py
+  h_ee8a6db81c66e8 73,662-679
+skills/gitcode-pr-review/scripts/test_parse.py
+  h_ee8a6db81c66e8 531-554,560-580
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5ce79fb4e55f71868503d210d50acf1f99a96853",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
