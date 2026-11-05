@@ -1,0 +1,19 @@
+AGENTS.md
+  s_4904177d9e6749::t_beeeed86553076 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0bdd6adc198f2641acbda586e95324627018973a",
+  "prompts": {},
+  "sessions": {
+    "s_4904177d9e6749": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "44507dae-17f3-485f-ba49-47cfeb6ed2d0",
+        "model": "DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
