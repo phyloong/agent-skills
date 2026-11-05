@@ -1,0 +1,45 @@
+skills/gitcode-pr-review/scripts/pr-comment.py
+  h_ee8a6db81c66e8 73,662-679
+  h_ee8a6db81c66e8 19-28,39-41,55-72,74-101,103,129-135,143,152-154,163-167,603-606,619-624,627,631-637,639,685
+skills/gitcode-pr-review/scripts/gitcode_common.py
+  h_ee8a6db81c66e8 65-68,71,73-74
+  h_ee8a6db81c66e8 1-64,69-70,72,75-95
+AGENTS.md
+  s_4904177d9e6749::t_9bfaf49d78e58c 28
+skills/gitcode-pr-review/scripts/test_parse.py
+  h_ee8a6db81c66e8 531-554,560-580
+  h_ee8a6db81c66e8 15,17,21-24,287-297,369-530,555-559
+README.md
+  h_ee8a6db81c66e8 62
+skills/gitcode-pr-review/SKILL.md
+  h_ee8a6db81c66e8 4-5,14-42,48,50-51,53,82-83,119-126,129-130,135,138-140,142-143,155-156,160-164,190-191,193-194,196-208,223-233,238-239,269-272,285
+skills/gitcode-pr-review/references/comment-format.md
+  h_ee8a6db81c66e8 197,256,276-278
+skills/gitcode-pr-review/references/examples.md
+  h_ee8a6db81c66e8 34-36,39,42,89-91,94,97,101-102,120-126,131-136,142-210,226,228,230-231
+skills/gitcode-pr-review/scripts/get_pr_info.py
+  h_ee8a6db81c66e8 19,23-58,70-72,106,119,181,185,198,205,218,355-356,364-365,435-436,469-470,493-494,496-497,505-511,525-527,529-538,541-543,546-554,561,565,568,571-572,580-581,587-588,595,597
+skills/gitcode-pr-review/scripts/probe_token.py
+  h_ee8a6db81c66e8 1-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "953e3677911bc68367917525eaefe655afc58005",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  },
+  "sessions": {
+    "s_4904177d9e6749": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "44507dae-17f3-485f-ba49-47cfeb6ed2d0",
+        "model": "DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
