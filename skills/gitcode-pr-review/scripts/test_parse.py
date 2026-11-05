@@ -12,9 +12,15 @@ pr-comment.py 在函数内延迟导入 requests，get_pr_info.py 是顶层导入
 import contextlib
 import importlib.util
 import io
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
+
+# 脚本同目录的共享模块（gitcode_common）需要能被子进程/importlib 加载
+sys.path.insert(0, str(Path(__file__).parent))
+import gitcode_common  # noqa: E402
 
 # pr-comment.py 走延迟导入，这里不需要 stub；get_pr_info.py 的 stub 放在 [10] 段内，作用域最小
 
@@ -278,7 +284,17 @@ pc.DRY_RUN = False
 print(NL + "[10] get_pr_info：真实接口字段归一化")
 import types as _types
 
-sys.modules.setdefault("requests", _types.ModuleType("requests"))
+if "requests" not in sys.modules:
+    _stub = _types.ModuleType("requests")
+
+    class _StubHTTPError(Exception):
+        def __init__(self, message, response=None):
+            super().__init__(message)
+            self.response = response
+
+    _stub.exceptions = _types.SimpleNamespace(HTTPError=_StubHTTPError,
+                                              RequestException=_StubHTTPError)
+    sys.modules["requests"] = _stub
 _spec_gi = importlib.util.spec_from_file_location("get_pr_info", Path(__file__).with_name("get_pr_info.py"))
 gi = importlib.util.module_from_spec(_spec_gi)
 _spec_gi.loader.exec_module(gi)
@@ -349,6 +365,218 @@ si, so = pc.parse_review_report(synth)
 check("模板标题切出 1 个问题块", len(si) == 1, "got " + str(len(si)))
 check("模板标题两章都被识别", "### 💡 改进建议" in so and "### 📊 总体评价" in so, so[:60])
 check("模板标题未把括号说明带进正文", "（" not in so, so[:80])
+
+print(NL + "[12] PR 链接拆解：merge_requests / pulls / .git / 查询串")
+for url, want in [
+    ("https://gitcode.com/Cangjie/cangjie_runtime/merge_requests/1028", ("Cangjie", "cangjie_runtime", 1028)),
+    ("https://gitcode.com/Cangjie/cangjie_runtime/pulls/1028", ("Cangjie", "cangjie_runtime", 1028)),
+    ("https://gitcode.com/o/r.git/merge_requests/7?tab=files#note_1", ("o", "r", 7)),
+    ("gitcode.com/o/r/merge_requests/7/", ("o", "r", 7)),
+]:
+    check("能拆开 " + url, gi.parse_pr_url(url) == want, repr(gi.parse_pr_url(url)))
+try:
+    gi.parse_pr_url("https://gitcode.com/o/r/issues/1")
+    check("非 PR 链接报错", False)
+except ValueError:
+    check("非 PR 链接报错", True)
+
+print(NL + "[13] too_large：diff 缺失时显式标记")
+tl = gi._normalize_file({"filename": "a.c", "additions": 900, "deletions": 3,
+                         "patch": {"diff": None, "too_large": True}})
+check("too_large 传进 PRFile", tl.too_large is True, repr(tl.too_large))
+check("too_large 时 patch 为空但不炸", tl.patch is None, repr(tl.patch))
+check("普通文件 too_large 为 False",
+      gi._normalize_file({"filename": "b.c", "patch": {"diff": "x"}}).too_large is False)
+
+print(NL + "[14] token 来源：变量名显式指定 > 默认名单探测")
+_keep = {k: os.environ.get(k) for k in gitcode_common.TOKEN_ENV_VARS}
+for k in gitcode_common.TOKEN_ENV_VARS:
+    os.environ.pop(k, None)
+check("全都没有时返回 None", pc.resolve_token() is None)
+os.environ["GC_TOKEN"] = "gc"
+check("GC_TOKEN 兜底", pc.resolve_token() == "gc")
+os.environ["GITCODE_TOKEN"] = "main"
+check("GITCODE_TOKEN 优先于 GC_TOKEN", pc.resolve_token() == "main")
+check("指定变量名时只认它（不换成 GITCODE_TOKEN）",
+      pc.resolve_token("GC_TOKEN") == "gc", repr(pc.resolve_token("GC_TOKEN")))
+os.environ["MY_GC_TOKEN"] = "custom"
+check("任意自定义变量名可用", pc.resolve_token("MY_GC_TOKEN") == "custom")
+check("指定了不存在的变量名返回 None", pc.resolve_token("NO_SUCH_VAR") is None)
+check("两个脚本共用同一份 resolve_token（不再各抄一份）",
+      gi.resolve_token is pc.resolve_token)
+check("两个脚本都支持按变量名解析",
+      gi.resolve_token("MY_GC_TOKEN") == "custom" and pc.resolve_token("MY_GC_TOKEN") == "custom")
+check("pr-comment 也能拆 PR 链接（--url 用）",
+      pc.parse_pr_url("https://gitcode.com/o/r/merge_requests/9") == ("o", "r", 9))
+os.environ.pop("MY_GC_TOKEN", None)
+for k in gitcode_common.TOKEN_ENV_VARS:
+    if _keep.get(k) is None:
+        os.environ.pop(k, None)
+    else:
+        os.environ[k] = _keep[k]
+
+print(NL + "[15] cli 传输：argv 构造与缺 CLI 的失败路径")
+argv_inline = pc._cli_comment_argv("o", "r", "7", path="src/a.c", position=5)
+check("行级评论带 --path/--position",
+      argv_inline[:4] == ["gitcode", "pr", "comment", "7"]
+      and argv_inline[-4:] == ["--path", "src/a.c", "--position", "5"], str(argv_inline))
+argv_top = pc._cli_comment_argv("o", "r", "7")
+check("整体评论不带定位参数", "--path" not in argv_top and "-R" not in argv_top, str(argv_top))
+check("正文从 stdin 传入", argv_top[-2:] == ["--body-file", "-"], str(argv_top))
+
+import shutil as _shutil
+_which = _shutil.which
+_shutil.which = lambda *a, **k: None
+pc.TRANSPORT = "cli"
+_ok = pc.post_comment_to_gitcode("o", "r", "1", "body", None, path="src/a.c", position=5)
+check("未安装 gitcode CLI 时返回失败而不是静默成功", _ok is False)
+_shutil.which = _which
+pc.TRANSPORT = "api"
+
+
+class _OkResponse:
+    status_code = 200
+
+
+_orig_api_request = pc.api_request
+pc.api_request = lambda *a, **k: _OkResponse()
+_ok_rest = pc.post_comment_to_gitcode("o", "r", "1", "body", "tok", path="src/a.c", position=5)
+check("REST 分支可调用（无未定义名/未使用变量）", _ok_rest is True)
+pc.api_request = _orig_api_request
+
+print(NL + "[16] probe_token.py：只收变量名，未设置时退出码 2，且不回显值")
+_probe = Path(__file__).with_name("probe_token.py")
+_env = {k: v for k, v in os.environ.items() if k != "NO_SUCH_VAR_XYZ"}
+_r = subprocess.run([sys.executable, str(_probe), "NO_SUCH_VAR_XYZ"],
+                    capture_output=True, text=True, encoding="utf-8", env=_env, timeout=30)
+check("未设置的变量返回 2", _r.returncode == 2, str(_r.returncode) + " " + _r.stdout + _r.stderr)
+check("输出说明未设置", "未设置" in _r.stdout, _r.stdout)
+_env_empty = dict(_env, EMPTY_TOKEN_XYZ="")
+_r3 = subprocess.run([sys.executable, str(_probe), "EMPTY_TOKEN_XYZ"],
+                     capture_output=True, text=True, encoding="utf-8", env=_env_empty, timeout=30)
+check("变量为空串时同样按未设置处理（返回 2）", _r3.returncode == 2,
+      str(_r3.returncode) + " " + _r3.stdout + _r3.stderr)
+check("空串也报未设置、不回显值", "未设置" in _r3.stdout and "EMPTY_TOKEN_XYZ=" not in _r3.stdout, _r3.stdout)
+_r2 = subprocess.run([sys.executable, str(_probe)],
+                     capture_output=True, text=True, encoding="utf-8", env=_env, timeout=30)
+check("不带参数返回 2 并给用法", _r2.returncode == 2 and "用法" in _r2.stdout, _r2.stdout)
+
+print(NL + "[17] 鉴权升级与探测分级：头 401 → query 重试；5xx 不判令牌无效")
+import types as _types
+
+_calls = []
+
+
+class _Resp:
+    def __init__(self, code):
+        self.status_code = code
+
+    def json(self):
+        return {"login": "u"}
+
+
+def _fake_request(method, url, headers=None, timeout=None, params=None, **kw):
+    _calls.append(params)
+    return _Resp(401) if len(_calls) == 1 else _Resp(200)
+
+
+class _ReqErr(Exception):
+    pass
+
+
+_fake_requests = _types.ModuleType("requests")
+_fake_requests.request = _fake_request
+_fake_requests.exceptions = _types.SimpleNamespace(RequestException=_ReqErr)
+_prev_requests = sys.modules.get("requests")
+sys.modules["requests"] = _fake_requests
+
+_r1 = gitcode_common.api_request("GET", "https://example/x", "tok")
+check("401 后带 access_token query 重试", _r1.status_code == 200 and _calls[1] == {"access_token": "tok"}, str(_calls))
+check("首次请求不带 query（令牌不进 URL）", _calls[0] is None, str(_calls))
+
+_spec_probe = importlib.util.spec_from_file_location("probe_token", Path(__file__).with_name("probe_token.py"))
+prb = importlib.util.module_from_spec(_spec_probe)
+_spec_probe.loader.exec_module(prb)
+
+os.environ["PROBE_TEST_TOKEN"] = "tok"
+_fake_requests.request = lambda *a, **k: _Resp(200)
+check("200 判为可用（0）", prb.probe("PROBE_TEST_TOKEN") == 0)
+_fake_requests.request = lambda *a, **k: _Resp(401)
+check("401 判为不可用（1）", prb.probe("PROBE_TEST_TOKEN") == 1)
+_fake_requests.request = lambda *a, **k: _Resp(503)
+check("5xx 判为无法判定（3），不误判令牌失效", prb.probe("PROBE_TEST_TOKEN") == 3)
+os.environ.pop("PROBE_TEST_TOKEN", None)
+
+_fake_requests.request = lambda *a, **k: _Resp(401)
+try:
+    gi._get_json("https://example/x")
+    _err = ""
+except Exception as e:
+    _err = str(e)
+check("HTTP 错误信息只留状态码，不含 URL/令牌", _err.strip() == "HTTP 401", _err)
+
+
+def _boom(*a, **k):
+    raise _ReqErr("https://example/x?access_token=tok")
+
+
+_fake_requests.request = _boom
+try:
+    gitcode_common.api_request("GET", "https://example/x", "tok")
+    _net = ""
+except _ReqErr as e:
+    _net = str(e)
+check("网络错误信息也不带 URL/令牌", "access_token" not in _net and "example" not in _net, _net)
+
+
+class _Timeout(_ReqErr):
+    pass
+
+
+def _boom_timeout(*a, **k):
+    raise _Timeout("https://example/x?access_token=tok")
+
+
+_fake_requests.request = _boom_timeout
+try:
+    gitcode_common.api_request("GET", "https://example/x", "tok")
+    _typed = False
+except _Timeout as e:
+    _typed = "access_token" not in str(e)
+check("清洗消息但保留异常类型（Timeout 仍可捕获）", _typed)
+
+_calls.clear()
+_fake_requests.request = _fake_request
+gitcode_common.api_request("GET", "https://example/x", "tok", params={"path": "a"})
+check("首次请求保留调用方 params", _calls[0] == {"path": "a"}, str(_calls))
+check("回退请求在原有 params 上追加 access_token",
+      _calls[1] == {"path": "a", "access_token": "tok"}, str(_calls))
+
+if _prev_requests is None:
+    sys.modules.pop("requests", None)
+else:
+    sys.modules["requests"] = _prev_requests
+
+print(NL + "[18] 报告里没有可发布章节时，不再先要令牌")
+_env2 = {k: v for k, v in os.environ.items()
+         if k not in ("GITCODE_TOKEN", "GC_TOKEN", "GITCODE_ACCESS_TOKEN")}
+_r18 = subprocess.run(
+    [sys.executable, str(Path(__file__).with_name("pr-comment.py")),
+     "-c", "没有章节", "--parse-report", "--transport", "api",
+     "--url", "https://gitcode.com/o/r/merge_requests/1"],
+    capture_output=True, text=True, encoding="utf-8", env=_env2, timeout=30)
+check("先报无章节，而不是要令牌",
+      "未从报告中解析到任何可发布章节" in _r18.stdout and "需要令牌" not in _r18.stdout,
+      (_r18.stdout + _r18.stderr)[-300:])
+
+_r18b = subprocess.run(
+    [sys.executable, str(Path(__file__).with_name("pr-comment.py")),
+     "-c", "### 潜在问题" + NL + NL + "#### 1. x" + NL,
+     "--parse-report", "--transport", "api",
+     "--url", "https://gitcode.com/o/r/merge_requests/1"],
+    capture_output=True, text=True, encoding="utf-8", env=_env2, timeout=30)
+check("有章节但没令牌时才提示要令牌",
+      "需要令牌" in _r18b.stdout, (_r18b.stdout + _r18b.stderr)[-300:])
 
 print()
 if FAILED:

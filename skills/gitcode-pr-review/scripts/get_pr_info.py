@@ -16,12 +16,46 @@ import os
 import sys
 import argparse
 import re
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 from dataclasses import dataclass, field
 
 
-# GitCode API 基础 URL
-BASE_URL = "https://api.gitcode.com/api/v5"
+from gitcode_common import (  # noqa: E402  (与脚本同目录的共享模块)
+    BASE_URL,
+    TOKEN_ENV_VARS,
+    TOKEN_HINT,
+    api_request,
+    parse_pr_url,
+    resolve_token,
+)
+
+# 文件过大没有 patch 时的统一提示；人类可读列表和结构化数据共用一份措辞
+TOO_LARGE_NOTE = "diff 过大，GitCode 未返回 patch；请直接读本地文件"
+
+# 当前请求用的令牌。None = 匿名：只读接口默认不发令牌，
+# 只有被 401/403 拒绝、且环境里确实有令牌时才重试一次。
+TOKEN: Optional[str] = None
+TOKEN_ENV_NAME: Optional[str] = None
+
+
+def _get_json(url: str):
+    """GET 一个接口并返回 JSON；匿名被拒时按需带令牌重试一次。"""
+    global TOKEN
+
+    response = api_request("GET", url, TOKEN)
+    if response.status_code in (401, 403) and TOKEN is None:
+        fallback = resolve_token(TOKEN_ENV_NAME)
+        if fallback:
+            TOKEN = fallback
+            print(f"提示: 匿名读取被拒（HTTP {response.status_code}），改用环境变量里的令牌重试")
+            response = api_request("GET", url, TOKEN)
+
+    if response.status_code >= 400:
+        # 不用 raise_for_status：它的消息会带完整 URL，回退请求里含 access_token
+        raise requests.exceptions.HTTPError(f"HTTP {response.status_code}", response=response)
+    return response.json()
+
+
 
 
 @dataclass
@@ -33,6 +67,9 @@ class PRFile:
     deletions: int
     changes: int
     patch: Optional[str] = None
+    # GitCode 对超大文件不给 patch（patch.too_large=true），此时 diff 为空，
+    # 只能靠本地文件内容审查。不显式暴露会让 --show-patch 静默无输出。
+    too_large: bool = False
 
 
 @dataclass
@@ -66,7 +103,7 @@ class PRInfo:
     assignees: List[str] = field(default_factory=list)
 
 
-def get_pull_request(owner: str, repo: str, pr_number: int, access_token: str) -> PRInfo:
+def get_pull_request(owner: str, repo: str, pr_number: int) -> PRInfo:
     """
     获取 GitCode Pull Request 基本信息
 
@@ -74,18 +111,12 @@ def get_pull_request(owner: str, repo: str, pr_number: int, access_token: str) -
         owner: 仓库所属空间地址（组织或个人）
         repo: 仓库名称
         pr_number: PR 编号
-        access_token: 用户授权码
 
     Returns:
         PRInfo 对象
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}"
-    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
-    params = {"access_token": access_token} if access_token else None
-
-    response = requests.get(url, params=params)
-    response.raise_for_status()
-    data = response.json()
+    data = _get_json(url)
 
     return PRInfo(
         number=data.get("number", 0),
@@ -147,10 +178,11 @@ def _normalize_file(item: Dict) -> PRFile:
         deletions=item.get("deletions", 0),
         changes=item.get("changes", item.get("additions", 0) + item.get("deletions", 0)),
         patch=diff,
+        too_large=bool(item.get("too_large") or meta.get("too_large")),
     )
 
 
-def get_pr_files(owner: str, repo: str, pr_number: int, access_token: str) -> List[PRFile]:
+def get_pr_files(owner: str, repo: str, pr_number: int) -> List[PRFile]:
     """
     获取 PR 文件变更列表
 
@@ -158,25 +190,19 @@ def get_pr_files(owner: str, repo: str, pr_number: int, access_token: str) -> Li
         owner: 仓库所属空间地址
         repo: 仓库名称
         pr_number: PR 编号
-        access_token: 用户授权码
 
     Returns:
         PRFile 列表
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}/files"
-    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
-    params = {"access_token": access_token} if access_token else None
-
-    response = requests.get(url, params=params)
-    response.raise_for_status()
-    data = response.json()
+    data = _get_json(url)
 
     files = [_normalize_file(item) for item in data]
 
     return files
 
 
-def get_pr_commits(owner: str, repo: str, pr_number: int, access_token: str) -> List[PRCommit]:
+def get_pr_commits(owner: str, repo: str, pr_number: int) -> List[PRCommit]:
     """
     获取 PR commits 信息
 
@@ -184,18 +210,12 @@ def get_pr_commits(owner: str, repo: str, pr_number: int, access_token: str) -> 
         owner: 仓库所属空间地址
         repo: 仓库名称
         pr_number: PR 编号
-        access_token: 用户授权码
 
     Returns:
         PRCommit 列表
     """
     url = f"{BASE_URL}/repos/{owner}/{repo}/pulls/{pr_number}/commits"
-    # 公开仓库匿名可读；带空串反而会拼出 ?access_token=，干脆不带
-    params = {"access_token": access_token} if access_token else None
-
-    response = requests.get(url, params=params)
-    response.raise_for_status()
-    data = response.json()
+    data = _get_json(url)
 
     commits = []
     for item in data:
@@ -332,6 +352,8 @@ def print_pr_files(files: List[PRFile], show_patch: bool = False):
         }.get(f.status, "[?]")
 
         print(f"  {status_icon} {f.filename} (+{f.additions}/-{f.deletions})")
+        if f.too_large:
+            print(f"      ({TOO_LARGE_NOTE})")
 
         if show_patch and f.patch:
             print(f"    Patch preview:")
@@ -339,6 +361,8 @@ def print_pr_files(files: List[PRFile], show_patch: bool = False):
                 print(f"      {line}")
             if len(f.patch.split("\n")) > 5:
                 print(f"      ...")
+        elif show_patch and f.too_large:
+            print(f"      Patch preview: (无，{TOO_LARGE_NOTE})")
 
 
 def print_pr_commits(commits: List[PRCommit]):
@@ -408,7 +432,8 @@ def print_review_context(pr_info: PRInfo, files: List[PRFile], commits: List[PRC
                 "removed": "🔴",
                 "renamed": "🔵"
             }.get(f.status, "[?]")
-            print(f"    {status_icon} {f.filename}")
+            note = f"  ({TOO_LARGE_NOTE})" if f.too_large else ""
+            print(f"    {status_icon} {f.filename}{note}")
 
     # Commits 信息
     print(f"\n【Commits ({len(commits)} 个)】")
@@ -441,7 +466,8 @@ def print_review_context(pr_info: PRInfo, files: List[PRFile], commits: List[PRC
                 "filename": f.filename,
                 "status": f.status,
                 "additions": f.additions,
-                "deletions": f.deletions
+                "deletions": f.deletions,
+                "too_large": f.too_large
             }
             for f in files
         ],
@@ -464,24 +490,24 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  # 获取 PR 基本信息
-  python get_pr_info.py <token> <owner> <repo> <pr_number>
+  # 公开仓库：匿名即可，不需要令牌
+  python get_pr_info.py --url https://gitcode.com/<owner>/<repo>/merge_requests/<n>
 
-  # 获取完整审查上下文
-  python get_pr_info.py <token> <owner> <repo> <pr_number> --review-context
-
-  # 只获取文件变更列表
-  python get_pr_info.py <token> <owner> <repo> <pr_number> --files
-
-  # 获取 commits 信息
-  python get_pr_info.py <token> <owner> <repo> <pr_number> --commits
+  # 私有仓库：把已探测可用的变量名交给脚本（探测步骤见 SKILL.md §Token）
+  python get_pr_info.py <owner> <repo> <pr_number> --files --token-env GITCODE_TOKEN
 """
     )
 
-    parser.add_argument("token", nargs="?", help="GitCode access_token")
     parser.add_argument("owner", nargs="?", help="仓库所有者")
     parser.add_argument("repo", nargs="?", help="仓库名称")
     parser.add_argument("pr_number", nargs="?", type=int, help="PR 编号")
+
+    parser.add_argument("--url", help="直接给 PR 链接，自动拆出 owner/repo/编号"
+                                     "（https://gitcode.com/<owner>/<repo>/merge_requests/<n>）")
+    parser.add_argument("--token-env", metavar="NAME",
+                        help="从哪个环境变量读令牌（只收变量名，不收令牌值）；默认匿名，"
+                             "仅当读取被 401/403 拒绝时才回退到 "
+                             + " / ".join(TOKEN_ENV_VARS))
 
     parser.add_argument("--review-context", action="store_true",
                         help="输出完整审查上下文（默认）")
@@ -496,20 +522,35 @@ def main():
 
     args = parser.parse_args()
 
-    # 获取认证信息
-    access_token = args.token or os.environ.get("GITCODE_ACCESS_TOKEN")
-    owner = args.owner or os.environ.get("REPO_OWNER")
-    repo = args.repo or os.environ.get("REPO_NAME")
-    pr_number = args.pr_number or os.environ.get("PR_NUMBER")
+    global TOKEN, TOKEN_ENV_NAME
 
-    if not access_token:
-        # 公开仓库匿名可读，只是无法访问私有仓库；不阻断只读流程
-        print("提示: 未提供 access_token，将以匿名方式访问（仅适用于公开仓库）")
+    owner, repo, pr_number = args.owner, args.repo, args.pr_number
+
+    if args.url:
+        try:
+            owner, repo, pr_number = parse_pr_url(args.url)
+        except ValueError as e:
+            print(f"错误: {e}")
+            sys.exit(1)
+
+    owner = owner or os.environ.get("REPO_OWNER")
+    repo = repo or os.environ.get("REPO_NAME")
+    pr_number = pr_number or os.environ.get("PR_NUMBER")
 
     if not all([owner, repo, pr_number]):
-        print("错误: 需要提供 owner, repo 和 pr_number")
-        print("用法: python get_pr_info.py <token> <owner> <repo> <pr_number>")
+        print("错误: 需要提供 owner, repo 和 pr_number，或用 --url 给整条 PR 链接")
+        print("用法: python get_pr_info.py <owner> <repo> <pr_number>")
+        print("      python get_pr_info.py --url https://gitcode.com/<owner>/<repo>/merge_requests/<n>")
         sys.exit(1)
+
+    # 只读默认匿名。显式给了变量名才从一开始就带令牌；否则等 401/403 再回退，
+    # 避免把凭据发给不需要它的公开接口。
+    TOKEN_ENV_NAME = args.token_env
+    if TOKEN_ENV_NAME:
+        TOKEN = resolve_token(TOKEN_ENV_NAME)
+        if not TOKEN:
+            print(f"错误: 环境变量 {TOKEN_ENV_NAME} 未设置或为空；先用 probe_token.py 确认它可用")
+            sys.exit(1)
 
     pr_number = int(pr_number)
 
@@ -517,18 +558,18 @@ def main():
         print(f"正在获取 PR 信息: {owner}/{repo}#{pr_number}...")
 
         # 获取 PR 基本信息
-        pr_info = get_pull_request(owner, repo, pr_number, access_token)
+        pr_info = get_pull_request(owner, repo, pr_number)
 
         # 根据参数决定输出内容
         if args.files:
-            files = get_pr_files(owner, repo, pr_number, access_token)
+            files = get_pr_files(owner, repo, pr_number)
             print_pr_files(files, show_patch=args.show_patch)
         elif args.commits:
-            commits = get_pr_commits(owner, repo, pr_number, access_token)
+            commits = get_pr_commits(owner, repo, pr_number)
             print_pr_commits(commits)
         elif args.json:
-            files = get_pr_files(owner, repo, pr_number, access_token)
-            commits = get_pr_commits(owner, repo, pr_number, access_token)
+            files = get_pr_files(owner, repo, pr_number)
+            commits = get_pr_commits(owner, repo, pr_number)
             context_data = {
                 "pr_number": pr_info.number,
                 "title": pr_info.title,
@@ -536,23 +577,24 @@ def main():
                 "state": pr_info.state,
                 "description": pr_info.body,
                 "modification_points": extract_modification_points(pr_info.body),
-                "files": [{"filename": f.filename, "status": f.status, "additions": f.additions, "deletions": f.deletions} for f in files],
+                "files": [{"filename": f.filename, "status": f.status, "additions": f.additions,
+                           "deletions": f.deletions, "too_large": f.too_large} for f in files],
                 "commits": [{"sha": c.sha, "message": c.message, "author": c.author} for c in commits]
             }
             print(json.dumps(context_data, indent=2, ensure_ascii=False))
         else:
             # 默认输出审查上下文
-            files = get_pr_files(owner, repo, pr_number, access_token)
-            commits = get_pr_commits(owner, repo, pr_number, access_token)
+            files = get_pr_files(owner, repo, pr_number)
+            commits = get_pr_commits(owner, repo, pr_number)
             print_review_context(pr_info, files, commits)
 
     except requests.exceptions.HTTPError as e:
         print(f"HTTP 错误: {e}")
         if hasattr(e, 'response') and e.response is not None:
             if e.response.status_code == 401:
-                print("认证失败，请检查 access_token 是否正确")
+                print("认证失败：" + TOKEN_HINT)
             elif e.response.status_code == 404:
-                print("PR 不存在或无权访问")
+                print("PR 不存在或无权访问；私有仓库请用 --token-env <变量名>（" + TOKEN_HINT + "）")
         sys.exit(1)
     except requests.exceptions.RequestException as e:
         print(f"请求错误: {e}")

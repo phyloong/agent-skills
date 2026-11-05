@@ -16,8 +16,16 @@ import sys
 import argparse
 from typing import List, Dict, Optional, Tuple, NamedTuple
 
-# GitCode API 基础 URL
-BASE_URL = "https://api.gitcode.com/api/v5"
+from gitcode_common import (  # noqa: E402  (与脚本同目录的共享模块)
+    BASE_URL,
+    TOKEN_HINT,
+    api_request,
+    parse_pr_url,
+    resolve_token,
+)
+
+# 单条 gitcode 命令的超时（秒）
+CLI_TIMEOUT = 120
 
 # 报告章节标题允许的前缀标记：[-] [*] [!] [✓] 或单个 emoji（⚠️ ✅ 💡 📊 …）。
 # 不逐个枚举具体标记，避免换一种写法就解析不到。
@@ -27,6 +35,9 @@ HEADING_TAG = r"(?:\[[^\]\n]{1,4}\]|[\U0001F300-\U0001FAFF\u2600-\u27BF][\ufe0f\
 
 # --dry-run：只打印将要发布的评论体，不调用 API。方便发布前先核对格式。
 DRY_RUN = False
+
+# 发布通道：api = REST（默认），cli = gitcode pr comment（由 gitcode CLI 管登录态）
+TRANSPORT = "api"
 
 # 问题块编号：`#### 1. 标题`。中文输入法容易打出 ．／、／。 作序号分隔符，
 # 只认半角点会导致整块切不出来、问题被静默丢弃。
@@ -41,8 +52,55 @@ SIGNATURE = "*此评论由自动化代码审查工具生成*"
 PLACEHOLDER_VALUES = {"", "无", "无。", "暂无", "略", "N/A", "n/a", "-", "--"}
 
 
+def _cli_comment_argv(repo_owner: str, repo_name: str, pr_number: str,
+                      path: Optional[str] = None,
+                      position: Optional[int] = None) -> List[str]:
+    """构造 gitcode pr comment 命令。
+
+    --position 要的是文件新侧行号（不是 diff hunk 内的偏移），
+    与本脚本从代码块头解析出的行号语义一致。
+    """
+    argv = ["gitcode", "pr", "comment", str(pr_number),
+            "--repo", f"{repo_owner}/{repo_name}", "--body-file", "-"]
+    if path and position:
+        argv += ["--path", path, "--position", str(position)]
+    return argv
+
+
+def _post_via_cli(argv: List[str], comment_body: str, inline: bool) -> bool:
+    """把评论体从 stdin 交给 gitcode CLI 发布。
+
+    走 CLI 时不需要 GITCODE_TOKEN：凭据由 gitcode auth（GC_TOKEN / GITCODE_TOKEN 或 ~/.config/gc/auth.json）提供。
+    """
+    import shutil
+    import subprocess
+
+    if not shutil.which(argv[0]):
+        print("未找到 gitcode CLI：bun add -g --trust atomgit-cli@latest"
+              "（Windows 上用 gitcode，不要用 gc）")
+        return False
+
+    try:
+        proc = subprocess.run(argv, input=comment_body, text=True, encoding="utf-8",
+                              capture_output=True, timeout=CLI_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"调用 gitcode CLI 失败: {e}")
+        return False
+
+    if proc.returncode == 0:
+        target = "行级评论" if inline else "整体评论"
+        print(f"{target}发布成功（via gitcode CLI）")
+        return True
+
+    print(f"发布失败（gitcode 退出码 {proc.returncode}）")
+    detail = (proc.stderr or proc.stdout).strip()
+    if detail:
+        print(detail[-800:])
+    return False
+
+
 def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str, 
-                            comment_body: str, token: str,
+                            comment_body: str, token: Optional[str],
                             path: Optional[str] = None, 
                             position: Optional[int] = None) -> bool:
     """
@@ -68,6 +126,13 @@ def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str,
         print("-" * 60)
         return True
 
+    if TRANSPORT == "cli":
+        return _post_via_cli(
+            _cli_comment_argv(repo_owner, repo_name, pr_number, path, position),
+            comment_body,
+            inline=bool(path and position),
+        )
+
     url = f"{BASE_URL}/repos/{repo_owner}/{repo_name}/pulls/{pr_number}/comments"
     try:
         import requests
@@ -75,10 +140,7 @@ def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str,
         print("缺少 requests 库：pip install requests（--dry-run 模式不需要它）")
         return False
 
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json"
-    }
+    headers = {"Content-Type": "application/json"}
     data = {
         "body": comment_body
     }
@@ -87,8 +149,9 @@ def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str,
     if path and position:
         data["path"] = path
         data["position"] = position
-    
-    response = requests.post(url, headers=headers, json=data)
+
+    # 头优先；该接口文档把 access_token 列为必填 query，401/403 时由共用逻辑回退重试
+    response = api_request("POST", url, token, headers=headers, json=data)
     if response.status_code in [200, 201]:
         if path and position:
             print(f"行级评论发布成功！文件: {path}, 行号: {position}")
@@ -97,7 +160,11 @@ def post_comment_to_gitcode(repo_owner: str, repo_name: str, pr_number: str,
         return True
     else:
         print(f"发布失败: {response.status_code}")
-        print(response.text)
+        print(response.text[:800])
+        if response.status_code in (401, 403):
+            print("提示: " + TOKEN_HINT + "；或改用 --transport cli 复用 gitcode 登录态。")
+        elif response.status_code in (400, 422):
+            print("提示: 行号可能不在本次改动的新侧范围内，或文件路径不是接口返回的 filename。")
         return False
 
 
@@ -533,6 +600,10 @@ if __name__ == "__main__":
   
   # 发布行级评论
   python3 pr-comment.py -c "问题描述" --path src/main.cj --position 20
+
+  # 走 gitcode CLI 发布（复用 gitcode auth 登录态，不需要 GITCODE_TOKEN）
+  python3 pr-comment.py -f review_report.md --parse-report --transport cli \
+      --url https://gitcode.com/<owner>/<repo>/merge_requests/<n>
 """
     )
     parser.add_argument("-c", "--comment", help="评论内容")
@@ -545,22 +616,29 @@ if __name__ == "__main__":
                         help="在评论尾部追加\"此评论由自动化代码审查工具生成\"（默认不加）")
     parser.add_argument("--dry-run", action="store_true",
                         help="只打印将要发布的评论体，不调用 API")
+    parser.add_argument("--transport", choices=["api", "cli"], default="api",
+                        help="发布通道：api=REST（默认，需要 Token），cli=gitcode pr comment（用 CLI 登录态）")
+    parser.add_argument("--token-env", metavar="NAME",
+                        help="从哪个环境变量读令牌（只收变量名，令牌值不进命令行）")
+    parser.add_argument("--url", help="直接给 PR 链接，自动拆出 owner/repo/编号"
+                                     "（https://gitcode.com/<owner>/<repo>/merge_requests/<n>）")
     args = parser.parse_args()
     
-    # 从环境变量获取 PR 信息
+    # PR 定位：--url 优先，其次 REPO_OWNER / REPO_NAME / PR_NUMBER
     owner = os.environ.get("REPO_OWNER")
     repo = os.environ.get("REPO_NAME")
     pr_num = os.environ.get("PR_NUMBER")
-    token = os.environ.get("GITCODE_TOKEN")
-    
+    if args.url:
+        try:
+            owner, repo, pr_num = parse_pr_url(args.url)
+        except ValueError as e:
+            print(f"错误: {e}")
+            sys.exit(1)
+
     if not all([owner, repo, pr_num]):
-        print("请设置 REPO_OWNER, REPO_NAME, PR_NUMBER 环境变量")
+        print("请用 --url 给 PR 链接，或设置 REPO_OWNER, REPO_NAME, PR_NUMBER 环境变量")
         sys.exit(1)
 
-    if not token and not args.dry_run:
-        print("需要 GITCODE_TOKEN 才能发布评论；只想预览请加 --dry-run")
-        sys.exit(1)
-    
     # 获取评论内容
     content = None
     if args.file:
@@ -581,11 +659,30 @@ if __name__ == "__main__":
     if not content or not content.strip():
         print("评论内容不能为空")
         sys.exit(1)
+
+    # 只在真正需要时读令牌：CLI 传输用 gitcode 自己的登录态，--dry-run 不发请求，
+    # 报告里没有可发布章节时也不必先要令牌（否则用户会为一次空发布去配令牌）
+    token = None
+    if args.transport == "api" and not args.dry_run:
+        will_publish = True
+        if args.parse_report:
+            _issues, _overall = parse_review_report(content)
+            will_publish = bool(_issues or _overall)
+        if will_publish:
+            token = resolve_token(args.token_env)
+            if not token:
+                if args.token_env:
+                    print(f"错误: 环境变量 {args.token_env} 未设置或为空；" + TOKEN_HINT)
+                else:
+                    print("通过 REST 发布需要令牌：用 --token-env <变量名> 指定（" + TOKEN_HINT + "）。")
+                    print("也可用 --transport cli 复用 gitcode 登录态；只想预览请加 --dry-run。")
+                sys.exit(1)
     
     content = content.strip()
 
     DRY_RUN = args.dry_run
     SIGN_COMMENT = args.sign
+    TRANSPORT = args.transport
     
     # 根据模式发布评论
     if args.parse_report:
