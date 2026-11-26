@@ -1,0 +1,58 @@
+name: Mirror to GitCode
+
+on:
+  push:
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitcode
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone source as bare mirror
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --mirror "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" source.git
+
+      - name: Push branch and tags to GitCode
+        env:
+          GITCODE_USER: ${{ vars.GITCODE_USER || 'phyloong' }}
+          GITCODE_REPO: ${{ vars.GITCODE_REPO || 'agent-skills' }}
+          GITCODE_BRANCH: ${{ vars.GITCODE_BRANCH || 'main' }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITCODE_TOKEN}" ]; then
+            echo "::error::GITCODE_TOKEN secret is not set"
+            exit 1
+          fi
+          git config --global http.postBuffer 524288000
+          cd source.git
+          REPO="${GITCODE_REPO}"
+          REPO="${REPO#http://}"
+          REPO="${REPO#https://}"
+          REPO="${REPO#gitcode.com/}"
+          REPO="${REPO%/}"
+          REPO="${REPO%.git}"
+          case "$REPO" in
+            */*) ;;
+            *) REPO="${GITCODE_USER}/${REPO}" ;;
+          esac
+          SOURCE_BRANCH="${{ github.event.repository.default_branch }}"
+          URL="https://${GITCODE_USER}:${GITCODE_TOKEN}@gitcode.com/${REPO}.git"
+          if git show-ref --verify --quiet "refs/heads/${SOURCE_BRANCH}"; then
+            git push --force "$URL" "refs/heads/${SOURCE_BRANCH}:refs/heads/${GITCODE_BRANCH}"
+          else
+            echo "branch ${SOURCE_BRANCH} no longer exists upstream; deleting ${GITCODE_BRANCH} on GitCode"
+            git push "$URL" --delete "refs/heads/${GITCODE_BRANCH}" || true
+          fi
+          git push --prune --force "$URL" "+refs/tags/*:refs/tags/*"
