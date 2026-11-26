@@ -125,4 +125,4 @@ Phase 0 按本清单扫描，产出 `<OUTPUT_PATH>/meta.json`（§9 schema）。
 
 字段语义：`source_roots` 为去重后的源码目录列表（按包/目录聚合），`source_files` 为 `.cj` 文件清单（供考古员切片）；`cjpm_roots` 为全部含 `cjpm.toml` 的目录（多 `cjpm.toml` 时供核对主根选择）；`src_dir` 为 `[package].src-dir` 原值（缺省空，实际源码根是 `<root>/src`）；`scanned_at` 为 ISO 8601 UTC。`scan_warnings` 记录扫描截断、解析异常（存在即须人工/语义复核）。
 
-**脚本只负责机械扫描，不负责判定**：`project_form` 仅按 `build-profile.json5` + `src/main/cangjie` 两个信号初始判定，识别不准时由主 Agent 按 §0 的语义信号修正（如实测的鸿蒙工程把这些放在模块子目录、或 `cjpm.toml` 位于工作区根而真实模块在 members 中）。
+**脚本只负责机械扫描，不负责判定**：`project_form` 仅按 `build-profile.json5` + `src/main/cangjie` 两个信号初始判定，识别不准时由 scout 按 §0 的语义信号修正（如实测的鸿蒙工程把这些放在模块子目录、或 `cjpm.toml` 位于工作区根而真实模块在 members 中）。

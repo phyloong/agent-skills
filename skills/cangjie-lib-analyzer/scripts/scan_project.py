@@ -163,7 +163,7 @@ def main():
 
     # 多 cjpm.toml：优先最深的作为主根（工作区根是 [workspace] 表），全量保留。
     # 深者优先的已知偏差：若工作区根 cjpm.toml 与浅层成员模块同时存在，主根会落在成员模块上——
-    # cjpm_roots 全量保留供主 Agent 复核并按 discovery.md §1 修正。
+    # cjpm_roots 全量保留供 scout 复核并按 discovery.md §1 修正。
     roots.sort(key=lambda p: p.count(os.sep), reverse=True)
     root = Path(roots[0])
     if len(roots) > 1:
