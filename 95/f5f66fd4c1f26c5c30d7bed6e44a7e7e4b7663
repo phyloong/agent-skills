@@ -1,0 +1,16 @@
+.github/workflows/README.md
+  h_ee8a6db81c66e8 1-25
+.github/workflows/mirror-to-gitcode.yml
+  h_ee8a6db81c66e8 1-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "95f5f66fd4c1f26c5c30d7bed6e44a7e7e4b7663",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
