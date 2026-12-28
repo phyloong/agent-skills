@@ -1,0 +1,42 @@
+AGENTS.md
+  h_ee8a6db81c66e8 5,23,31
+README.md
+  h_ee8a6db81c66e8 63
+skills/gitcode-breaking-change/SKILL.md
+  h_ee8a6db81c66e8 1-124
+skills/gitcode-breaking-change/references/adaptation-guide.md
+  h_ee8a6db81c66e8 1-47
+skills/gitcode-breaking-change/references/compatibility-conclusion.md
+  h_ee8a6db81c66e8 1-130
+skills/gitcode-breaking-change/references/example-application.json
+  h_ee8a6db81c66e8 1-160
+skills/gitcode-breaking-change/references/example.md
+  h_ee8a6db81c66e8 1-112
+skills/gitcode-breaking-change/references/field-rules.md
+  h_ee8a6db81c66e8 1-175
+skills/gitcode-breaking-change/run.cmd
+  h_ee8a6db81c66e8 1-100
+skills/gitcode-breaking-change/run.ps1
+  h_ee8a6db81c66e8 1-59
+skills/gitcode-breaking-change/run.sh
+  h_ee8a6db81c66e8 1-44
+skills/gitcode-breaking-change/schemas/application.schema.json
+  h_ee8a6db81c66e8 1-640
+skills/gitcode-breaking-change/schemas/evidence.schema.json
+  h_ee8a6db81c66e8 1-204
+skills/gitcode-breaking-change/scripts/bcr.py
+  h_ee8a6db81c66e8 1-1477
+skills/gitcode-breaking-change/scripts/test_bcr.py
+  h_ee8a6db81c66e8 1-2239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "601fcdfaffbac68f0459fd9378395747afa837bb",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
