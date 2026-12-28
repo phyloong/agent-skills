@@ -1,0 +1,38 @@
+AGENTS.md
+  h_ee8a6db81c66e8 5,23,31,36,84
+README.md
+  h_ee8a6db81c66e8 63,74
+skills/cangjie-bcr/SKILL.md
+  h_ee8a6db81c66e8 2,31-34,38-46,54-55,66,78,82,86-87,95,98,103,127,135
+skills/cangjie-bcr/references/compatibility-conclusion.md
+  h_ee8a6db81c66e8 45-46,102,130
+skills/cangjie-bcr/references/example-application.json
+  h_ee8a6db81c66e8 27,33-34,36,43,45-47,52,54-56
+skills/cangjie-bcr/references/example.md
+  h_ee8a6db81c66e8 10,18,24,26-61
+skills/cangjie-bcr/references/field-rules.md
+  h_ee8a6db81c66e8 91-99,146,148-149,163,167-173,175,185
+skills/cangjie-bcr/run.cmd
+  h_ee8a6db81c66e8 46,100
+skills/cangjie-bcr/run.ps1
+  h_ee8a6db81c66e8 55,59
+skills/cangjie-bcr/run.sh
+  h_ee8a6db81c66e8 38,44
+skills/cangjie-bcr/schemas/application.schema.json
+  h_ee8a6db81c66e8 221,225,259,262,270,272,275,299-300,320-324,329-344,448-450,478,647-648
+skills/cangjie-bcr/scripts/bcr.py
+  h_ee8a6db81c66e8 940,959-960,962-963,1119-1125,1215,1231-1238,1240-1242,1244-1249,1329-1365,1391,1400,1449,1490-1501,1533
+skills/cangjie-bcr/scripts/test_bcr.py
+  h_ee8a6db81c66e8 2,643-648,651-659,664,673-677,750,759-769,777,782,792,850,886,891,942-946,1212,1442-1443,1447,1455-1456,2232-2305,2321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "20ccbb0a83aa334a352d5b408031ff6f4b43d211",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
