@@ -43,7 +43,7 @@ uv run --no-project --python 3.12 python "%SCRIPT%" %*
 exit /b %errorlevel%
 
 :no_python
-echo [gitcode-breaking-change] No usable Python interpreter found. 1>&2
+echo [cangjie-bcr] No usable Python interpreter found. 1>&2
 echo   - Tried in order: %%PYTHON%%, python, py -3, python3, uv 1>&2
 echo   - On Windows, 'python' may be a Microsoft Store alias; the probe skips it. 1>&2
 echo   - Install uv and retry: winget install astral-sh.uv 1>&2

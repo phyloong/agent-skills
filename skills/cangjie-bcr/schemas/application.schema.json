@@ -218,12 +218,11 @@
       "x-form": { "label": "访问级别", "order": 8 }
     },
     "is_compatible": {
-      "type": "boolean",
+      "enum": ["兼容变更", "不兼容变更", "废弃变更"],
       "x-form": {
         "label": "是否兼容变更",
         "order": 9,
-        "format": "yesno",
-        "hint": "由所选候选结论评论的 verdict 决定（默认 latest_candidate）；通常为否"
+        "hint": "选项：兼容变更 / 不兼容变更 / 废弃变更；通常为不兼容变更，由所选候选结论评论的 verdict 决定（默认 latest_candidate）"
       }
     },
     "version_isolation": {
@@ -257,29 +256,23 @@
     "reason_necessity": {
       "type": "object",
       "additionalProperties": false,
-      "description": "变更原因及必要性：结构化必填，防止要点偏离",
+      "description": "变更原因及必要性：结构化必填，防止要点偏离；变更原因只描述问题本身与不修复的影响",
       "required": [
-        "trigger",
         "problem",
-        "change",
+        "impact_if_unchanged",
         "necessity_level",
         "necessity_rationale"
       ],
       "properties": {
-        "trigger": {
-          "type": "string",
-          "minLength": 1,
-          "description": "谁/什么触发：issue 来源、报告方或需求来源"
-        },
         "problem": {
           "type": "string",
           "minLength": 1,
-          "description": "原来哪里有问题、为什么需要改"
+          "description": "问题是什么：现象、触发条件、机制；只写问题本身，不写谁发现/提交 issue 等发现活动，也不写修复方案或改动动作"
         },
-        "change": {
+        "impact_if_unchanged": {
           "type": "string",
           "minLength": 1,
-          "description": "本次改了什么"
+          "description": "不修复有什么影响：错误结果、与标准/其他语言的 ABI 或互操作不兼容、受阻场景"
         },
         "necessity_level": {
           "enum": ["0", "1", "2", "3", "4"],
@@ -303,7 +296,8 @@
       "x-form": {
         "label": "变更原因及必要性",
         "reason_label": "变更原因",
-        "hint": "trigger/problem/change 渲染为【变更原因】：trigger；problem；change。"
+        "parts": ["problem", "impact_if_unchanged"],
+        "hint": "problem 与 impact_if_unchanged 渲染为【变更原因】：problem；impact_if_unchanged。"
       }
     },
     "incompatibility_response": {
@@ -323,15 +317,31 @@
             "required": ["index", "incompatibility_point", "response"],
             "properties": {
               "index": { "type": "integer", "minimum": 1 },
-              "incompatibility_point": { "type": "string", "minLength": 1 },
+              "incompatibility_point": {
+                "type": "string",
+                "minLength": 1,
+                "description": "一句话（单行）概括不兼容点；机制、示例与影响分别写入 response 的各个部分"
+              },
               "response": {
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "why_must_change": { "type": "string" },
-                  "impact_if_unchanged": { "type": "string" },
-                  "developer_benefit": { "type": "string" },
-                  "clarification": { "type": "string" }
+                  "why_must_change": {
+                    "type": "string",
+                    "description": "必须变更的理由（一个部分，可带示例场景代码）"
+                  },
+                  "impact_if_unchanged": {
+                    "type": "string",
+                    "description": "不变更会有什么影响（一个部分）"
+                  },
+                  "developer_benefit": {
+                    "type": "string",
+                    "description": "变更了对开发者的收益（一个部分）"
+                  },
+                  "clarification": {
+                    "type": "string",
+                    "description": "兼容/误报分支的澄清内容（一个部分）"
+                  }
                 }
               }
             }
@@ -435,7 +445,9 @@
   "allOf": [
     {
       "if": {
-        "properties": { "is_compatible": { "const": false } },
+        "properties": {
+          "is_compatible": { "enum": ["不兼容变更", "废弃变更"] }
+        },
         "required": ["is_compatible"]
       },
       "then": {
@@ -463,7 +475,7 @@
     },
     {
       "if": {
-        "properties": { "is_compatible": { "const": true } },
+        "properties": { "is_compatible": { "const": "兼容变更" } },
         "required": ["is_compatible"]
       },
       "then": {
@@ -632,8 +644,8 @@
     },
     "response_labels": {
       "why_must_change": "必须变更的理由",
-      "impact_if_unchanged": "不变更的影响",
-      "developer_benefit": "对开发者的收益",
+      "impact_if_unchanged": "不变更会有什么影响",
+      "developer_benefit": "变更了对开发者的收益",
       "clarification": "澄清"
     }
   }

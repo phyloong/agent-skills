@@ -88,6 +88,15 @@
 - `系统接口`：system API / 系统能力接口。
 - `其他`：内部工具、文档、非接口类改动。
 
+### 是否兼容变更 `is_compatible`
+
+枚举：`兼容变更` / `不兼容变更` / `废弃变更`，通常取 `不兼容变更`。由所选候选结论评论的 `verdict` 决定：
+
+- `verdict = incompatible` → `不兼容变更`（确属废弃类变更时可取 `废弃变更`），二选一走 `breaking_justification`；
+- `verdict = compatible`（含正向“误报”）→ `兼容变更`，二选一走 `compatible_clarification`。
+
+不要写布尔值（`true` / `false`），也不要只写“是/否”。
+
 ### 变更影响 `change_impact`
 
 - `开发态`：只影响编译期（诊断、类型检查、源码兼容性、生成代码形态）。
@@ -134,11 +143,10 @@ issue 作者是内部测试/审计团队且为 bug 报告时取 `研发内部测
 
 ### 变更原因及必要性 `reason_necessity`
 
-必填对象，结构化拆开触发、问题与改动，防止要点偏离；五个子字段都必填，且 `trigger` / `problem` / `change` / `necessity_rationale` 不得为空白字符串：
+必填对象，**只从问题出发**描述，不写问题发现活动，也不写修复动作；四个子字段都必填，且 `problem` / `impact_if_unchanged` / `necessity_rationale` 不得为空白字符串：
 
-- `trigger`：谁/什么触发，写清 issue 来源、报告方或需求来源；
-- `problem`：原来哪里有问题、为什么需要改，写具体现象与机制；不要在这里展开逐条不兼容分析（放二选一），也不要写适配步骤（放适配指导）；
-- `change`：本次改了什么；
+- `problem`：问题是什么——具体现象、触发条件、错误机制；**禁止**写“XX 审计组/测试发现并提交 issue #n”“在 XX 实测发现”等发现活动描述（触发来源已在 `trigger_source` 体现）；**禁止**写修复方案、改动动作或待办事项（“修复了……”“修改某函数”“需改为……”）；
+- `impact_if_unchanged`：不修复有什么影响——错误结果、与标准/其他语言或 ABI 的不兼容、受影响的平台与场景、混用后的后果；
 - `necessity_level`：`0`–`4` 选 1，含义见下表；
 - `necessity_rationale`：为什么选该必要性等级（阶段/影响范围/证据），仅作填表依据，不渲染到申请表。
 
@@ -152,17 +160,19 @@ issue 作者是内部测试/审计团队且为 bug 报告时取 `研发内部测
 
 证据不足时的暂定规则：安全/隐私/合规问题取 `0`；处于 alpha/新发布阶段、场景细分且无外部反馈取 `2`；接口发布超过 1 年且无舆情取 `3`；已知多应用依赖取 `4`。无论取哪个值，都在 `open_questions` 说明依据并请用户确认。
 
-渲染为 `【变更原因】：trigger；problem；change。`（三段各自去掉首尾空白与末尾 `。；;.`，用「；」连接后补句号）与 `【变更必要性】：<level>：<说明>`（只保留选中项）；`necessity_rationale` 不渲染。
+渲染为 `【变更原因】：problem；impact_if_unchanged。`（两段各自去掉首尾空白与末尾 `。；;.`，用「；」连接后补句号）与 `【变更必要性】：<level>：<说明>`（只保留选中项）；`necessity_rationale` 不渲染。
 
 ### 二选一 `incompatibility_response`
 
-- `is_compatible = false` → `mode = breaking_justification`，每条不兼容点写全三个字段：
-  - `why_must_change`：为什么必须变（规则/ABI/正确性依据）；
-  - `impact_if_unchanged`：不变更会怎样（错误结果、不可互操作、安全问题等）；
-  - `developer_benefit`：变更后开发者得到什么（正确性、互操作性、少写包装）。
-- `is_compatible = true`（结论为兼容/误报）→ `mode = compatible_clarification`，每条写 `clarification`，针对该不兼容点逐条说明为何是误报。即使候选正文无编号或只有一行，也至少写 1 条 `points`（`index=1`，对应原检测点或整段结论）并逐条澄清。
+每个 `point` 分两层组织：`incompatibility_point` 必须是**一行**（一句话概括不兼容点，不含换行，细节不堆在这里），`response` 按部分拆开逐节说明。申请表按“不兼容点一行 + 各部分小节”渲染。
 
-每个字段都要指向具体机制/入口/平台，避免“为了正确性”“提升体验”这类空话。
+- `is_compatible` 为 `不兼容变更` 或 `废弃变更` → `mode = breaking_justification`，每条写全三个部分：
+  - `why_must_change`：**必须变更的理由**——规则/ABI/正确性依据、旧行为与新行为的机制差异，可附最简示例场景代码（如结构体/调用片段与对应 C 侧声明）；
+  - `impact_if_unchanged`：**不变更会有什么影响**——错误结果、不可互操作、寄存器/ABI 约定失配、混用后果；
+  - `developer_benefit`：**变更了对开发者的收益**——正确性、与 Clang/GCC 等约定一致、少写包装。
+- `is_compatible = 兼容变更`（结论为兼容/误报）→ `mode = compatible_clarification`，每条同样以一行 `incompatibility_point` 开头，`clarification` 作为一个部分逐点说明为何是误报（可带能直接证明兼容的示例/依据）。即使候选正文无编号或只有一行，也至少写 1 条 `points`（`index=1`，对应原检测点或整段结论）并逐条澄清。
+
+三个（或澄清）部分各自成段、按上述顺序书写；每个字段都要指向具体机制/入口/平台，避免“为了正确性”“提升体验”这类空话。
 
 二选一内容必须逐条说明不兼容原因（误报分支逐条澄清），存在任一条未澄清时，申请内容不符合完整度要求，无法提交。
 

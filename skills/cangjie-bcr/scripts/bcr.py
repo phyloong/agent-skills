@@ -937,7 +937,7 @@ def validate_application(app, evidence=_UNSET, schema=None):
 
     reason_necessity = app.get("reason_necessity")
     if isinstance(reason_necessity, dict):
-        for field in ("trigger", "problem", "change", "necessity_rationale"):
+        for field in ("problem", "impact_if_unchanged", "necessity_rationale"):
             if _is_whitespace_only(reason_necessity.get(field)):
                 err(f"reason_necessity.{field} 不能为空白")
 
@@ -956,8 +956,11 @@ def validate_application(app, evidence=_UNSET, schema=None):
         idx = point.get("index")
         if isinstance(idx, int) and not isinstance(idx, bool) and idx >= 1:
             indices.append(idx)
-        if _is_whitespace_only(point.get("incompatibility_point")):
+        point_text = point.get("incompatibility_point")
+        if _is_whitespace_only(point_text):
             err(f"{prefix}.incompatibility_point 不能为空白")
+        elif isinstance(point_text, str) and ("\n" in point_text or "\r" in point_text):
+            err(f"{prefix}.incompatibility_point 必须是一行，不能包含换行")
         resp = point.get("response")
         if not isinstance(resp, dict):
             continue
@@ -1113,10 +1116,13 @@ def validate_application(app, evidence=_UNSET, schema=None):
                                 "所选结论评论不是最新候选 latest_candidate，"
                                 "请核对冲突并以 open_questions 说明"
                             )
-                    if verdict == "incompatible" and is_compatible is not False:
-                        err("兼容性结论为不兼容，is_compatible 必须为 false")
-                    if verdict == "compatible" and is_compatible is not True:
-                        err("兼容性结论为兼容/误报，is_compatible 必须为 true")
+                    if verdict == "incompatible" and is_compatible not in (
+                        "不兼容变更",
+                        "废弃变更",
+                    ):
+                        err("兼容性结论为不兼容，is_compatible 必须为「不兼容变更」或「废弃变更」")
+                    if verdict == "compatible" and is_compatible != "兼容变更":
+                        err("兼容性结论为兼容/误报，is_compatible 必须为「兼容变更」")
                     if matched is not None:
                         body = matched.get("body")
                         normalized_body = re.sub(
@@ -1206,7 +1212,7 @@ def render_application(app: dict, schema: dict | None = None) -> str:
     reason_label = reason_prop["x-form"]["reason_label"]
     parts = [
         str(reason_necessity[field]).strip().rstrip("。；;.")
-        for field in ("trigger", "problem", "change")
+        for field in reason_prop["x-form"]["parts"]
     ]
     lines.append(f"【{reason_label}】：{'；'.join(parts)}。")
     lines.append("")
@@ -1222,24 +1228,25 @@ def render_application(app: dict, schema: dict | None = None) -> str:
     lines.append(form["response_headings"][mode])
     lines.append("")
     response_labels = form["response_labels"]
+    if mode == "breaking_justification":
+        detail_fields = (
+            "why_must_change",
+            "impact_if_unchanged",
+            "developer_benefit",
+        )
+    else:
+        detail_fields = ("clarification",)
     for number, point in enumerate(response["points"], 1):
-        lines.append(f"{number}. 不兼容点：{point['incompatibility_point']}")
-        detail = point["response"]
-        if mode == "breaking_justification":
-            lines.append(
-                f"   {response_labels['why_must_change']}：{detail['why_must_change']}"
-            )
-            lines.append(
-                f"   {response_labels['impact_if_unchanged']}：{detail['impact_if_unchanged']}"
-            )
-            lines.append(
-                f"   {response_labels['developer_benefit']}：{detail['developer_benefit']}"
-            )
-        else:
-            lines.append(
-                f"   {response_labels['clarification']}：{detail['clarification']}"
-            )
+        lines.append(
+            f"#### {number}. 不兼容点：{str(point['incompatibility_point']).strip()}"
+        )
         lines.append("")
+        detail = point["response"]
+        for field in detail_fields:
+            lines.append(f"**{response_labels[field]}**")
+            lines.append("")
+            lines.append(str(detail[field]).strip())
+            lines.append("")
 
     lines.append(form["section_headings"]["adaptation"])
     lines.append("")
@@ -1319,6 +1326,43 @@ def _write_text(path: str, text: str):
     target.write_text(text, encoding="utf-8", newline="\n")
 
 
+WORKSPACE_DOT_DIRS = (".local", ".agents", ".agent")
+
+
+def resolve_workspace_output_dir(target: dict, workspace=None) -> Path:
+    """Return <workspace>/<dot-dir>/cangjie-bcr/<issueN|prN>, creating dirs as needed.
+
+    dot-dir search order: .local, .agents, .agent; if none exists, create .local.
+    """
+    workspace_path = Path(workspace).resolve() if workspace else Path.cwd().resolve()
+    dot_dir = None
+    for name in WORKSPACE_DOT_DIRS:
+        candidate = workspace_path / name
+        if candidate.is_dir():
+            dot_dir = candidate
+            break
+        # 已存在但不是目录（普通文件、悬空链接等）：视为不可用，继续查找下一项
+    if dot_dir is None:
+        dot_dir = workspace_path / ".local"
+        if dot_dir.exists() and not dot_dir.is_dir():
+            raise UsageError(
+                f"工作区产物目录不可用：{dot_dir} 已存在但不是目录；"
+                "请移走该文件，或改用 --workspace 指定其他工作区"
+            )
+        dot_dir.mkdir(parents=True, exist_ok=True)
+    slot = f"{target['kind']}{target['number']}"
+    out_dir = dot_dir / "cangjie-bcr" / slot
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
+def cmd_workdir(args) -> int:
+    target = _target_from_args(args)
+    out_dir = resolve_workspace_output_dir(target, args.workspace)
+    sys.stdout.write(str(out_dir) + "\n")
+    return 0
+
+
 def _target_from_args(args) -> dict:
     if args.url:
         return parse_target(args.url)
@@ -1344,7 +1388,7 @@ def cmd_collect(args) -> int:
     text = json.dumps(evidence, ensure_ascii=False, indent=2) + "\n"
     if args.out:
         _write_text(args.out, text)
-        print(f"[gitcode-breaking-change] evidence -> {args.out}", file=sys.stderr)
+        print(f"[cangjie-bcr] evidence -> {args.out}", file=sys.stderr)
     else:
         sys.stdout.write(text)
     for warning in evidence["warnings"]:
@@ -1353,7 +1397,7 @@ def cmd_collect(args) -> int:
         print(f"[warn] {warning}", file=sys.stderr)
     if not evidence["pr_family"] or not evidence["compatibility_conclusion"]["found"]:
         print(
-            "[gitcode-breaking-change] 证据不完整：缺少关联 PR 或带标记的候选结论评论；不要编造，先向用户说明缺失项",
+            "[cangjie-bcr] 证据不完整：缺少关联 PR 或带标记的候选结论评论；不要编造，先向用户说明缺失项",
             file=sys.stderr,
         )
         return 4
@@ -1402,7 +1446,7 @@ def cmd_render(args) -> int:
     markdown = render_application(app)
     if args.out:
         _write_text(args.out, markdown)
-        print(f"[gitcode-breaking-change] 申请表 -> {args.out}", file=sys.stderr)
+        print(f"[cangjie-bcr] 申请表 -> {args.out}", file=sys.stderr)
     else:
         sys.stdout.write(markdown)
     return 0
@@ -1442,6 +1486,18 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser.add_argument("--evidence", help="evidence.json（用于核对候选评论、分支一致性与逐字摘录）")
     render_parser.add_argument("--out", help="输出 Markdown 路径（默认 stdout）")
     render_parser.set_defaults(func=cmd_render)
+
+    workdir_parser = sub.add_parser(
+        "workdir", help="创建并输出工作区内本 skill 的产物目录 <dot-dir>/cangjie-bcr/<issueN|prN>"
+    )
+    workdir_parser.add_argument("--url", help="GitCode issue 或 PR 链接")
+    workdir_parser.add_argument("--repo", help="owner/repo（与 --number/--kind 同用）")
+    workdir_parser.add_argument("--number", type=int, help="issue/PR 编号")
+    workdir_parser.add_argument("--kind", choices=["issue", "pr"], help="输入类型")
+    workdir_parser.add_argument(
+        "--workspace", help="工作区根目录（默认当前目录）"
+    )
+    workdir_parser.set_defaults(func=cmd_workdir)
 
     self_test_parser = sub.add_parser("self-test", help="运行离线契约测试")
     self_test_parser.set_defaults(func=cmd_self_test)

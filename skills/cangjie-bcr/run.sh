@@ -35,7 +35,7 @@ if command -v uv >/dev/null 2>&1 && probe uv run --no-project --python 3.12 pyth
 fi
 
 cat >&2 <<'MSG'
-[gitcode-breaking-change] No usable Python interpreter found.
+[cangjie-bcr] No usable Python interpreter found.
   - Tried in order: $PYTHON, python, py -3, python3, uv
   - On Windows, 'python' may be a Microsoft Store alias; the probe skips it.
   - Install uv and retry: winget install astral-sh.uv

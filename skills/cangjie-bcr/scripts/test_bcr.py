@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline contract tests for gitcode-breaking-change (no network, no token).
+"""Offline contract tests for cangjie-bcr (no network, no token).
 
 Run after touching bcr.py, the schemas or the example:
     ../run.sh self-test
@@ -640,18 +640,28 @@ def test_validate_and_render_example():
     check_true("renders behavior table", "| 场景 | 阶段 | 变更前 | 变更后 |" in rendered)
     check_true("renders two points", "1. 不兼容点：" in rendered and "2. 不兼容点：" in rendered)
     expected_reason = (
-        "【变更原因】：数组审计组在 aarch64 实测中发现并提交 issue #1483（C FFI 传参结果 sum=1.5，期望 7.5）；"
-        "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），"
-        "C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数；"
-        "同时含零长度数组字段的结构体在旧实现中被跳过并误判为 HFA，与 Clang C ABI 不一致；"
-        "修复 IsHomogeneousAggregate 的数组递归与零长度数组处理，使调用约定与 AAPCS64/Clang 对齐。"
+        "【变更原因】：aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），"
+        "C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数"
+        "（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；"
+        "同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致；"
+        "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，"
+        "且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。"
     )
     check_true("renders structured reason line", expected_reason in rendered, rendered)
+    check_true("reason omits discovery activity", "数组审计组" not in rendered and "issue #1483" not in rendered)
+    check_true(
+        "renders breaking response sections",
+        "#### 1. 不兼容点：" in rendered
+        and "**必须变更的理由**" in rendered
+        and "**不变更会有什么影响**" in rendered
+        and "**变更了对开发者的收益**" in rendered,
+    )
+    check_true("renders one-line incompatibility point", "#### 1. 不兼容点：aarch64 上含非零长度浮点数组的" in rendered)
     check_true("omits necessity_rationale", "暂按 2 类填写" not in rendered, rendered)
 
     # Compatible branch rendering.
     compatible = copy.deepcopy(app)
-    compatible["is_compatible"] = True
+    compatible["is_compatible"] = "兼容变更"
     compatible["incompatibility_response"]["mode"] = "compatible_clarification"
     for point in compatible["incompatibility_response"]["points"]:
         point["response"] = {"clarification": "该点属于误报：仅内部 ABI 细节，不涉及公开接口语义。"}
@@ -660,7 +670,11 @@ def test_validate_and_render_example():
     rendered_compatible = bcr.render_application(compatible, schema)
     check_true("compatible heading rendered", "【为什么认为是兼容的？】：" in rendered_compatible)
     check_true("breaking heading omitted", "【该变更被检测为不兼容" not in rendered_compatible)
-    check_true("renders 是", "- 是否兼容变更：是" in rendered_compatible)
+    check_true("renders compatible enum", "- 是否兼容变更：兼容变更" in rendered_compatible)
+    check_true(
+        "renders compatible point and clarification section",
+        "#### 1. 不兼容点：" in rendered_compatible and "**澄清**" in rendered_compatible,
+    )
 
 
 def test_change_type_consistency_warnings():
@@ -733,7 +747,7 @@ def test_validate_rejects_bad_input():
     check_true("invalid enum rejected", any("change_type" in e for e in errors))
 
     bad_mode = copy.deepcopy(base)
-    bad_mode["is_compatible"] = True
+    bad_mode["is_compatible"] = "兼容变更"
     errors, _ = bcr.validate_application(bad_mode, schema=schema)
     check_true("mode mismatch rejected", any("mode" in e for e in errors))
 
@@ -742,6 +756,17 @@ def test_validate_rejects_bad_input():
     errors, _ = bcr.validate_application(missing_benefit, schema=schema)
     check_true("missing developer_benefit rejected", any("developer_benefit" in e for e in errors))
 
+    multiline_point = copy.deepcopy(base)
+    multiline_point["incompatibility_response"]["points"][0]["incompatibility_point"] = (
+        "第一行不兼容点\n第二行细节"
+    )
+    errors, _ = bcr.validate_application(multiline_point, schema=schema)
+    check_true(
+        "multiline incompatibility_point rejected",
+        any("incompatibility_point" in e and "一行" in e for e in errors),
+        str(errors),
+    )
+
     missing_code = copy.deepcopy(base)
     missing_code["adaptation_guide"]["examples"][0]["code"] = ""
     errors, _ = bcr.validate_application(missing_code, schema=schema)
@@ -749,12 +774,12 @@ def test_validate_rejects_bad_input():
 
     evidence = _example_evidence()
     wrong_verdict = copy.deepcopy(base)
-    wrong_verdict["is_compatible"] = True
+    wrong_verdict["is_compatible"] = "兼容变更"
     wrong_verdict["incompatibility_response"]["mode"] = "compatible_clarification"
     for point in wrong_verdict["incompatibility_response"]["points"]:
         point["response"] = {"clarification": "x"}
     errors, _ = bcr.validate_application(wrong_verdict, evidence=evidence, schema=schema)
-    check_true("verdict mismatch rejected", any("is_compatible 必须为 false" in e for e in errors))
+    check_true("verdict mismatch rejected", any("is_compatible 必须为「不兼容变更」" in e for e in errors))
 
 
 def test_reason_necessity_contract():
@@ -763,9 +788,8 @@ def test_reason_necessity_contract():
     base = _load_example()
 
     required_fields = (
-        "trigger",
         "problem",
-        "change",
+        "impact_if_unchanged",
         "necessity_level",
         "necessity_rationale",
     )
@@ -823,7 +847,7 @@ def test_reason_necessity_contract():
             str(errors),
         )
 
-    for field in ("trigger", "problem", "change", "necessity_rationale"):
+    for field in ("problem", "impact_if_unchanged", "necessity_rationale"):
         app = copy.deepcopy(base)
         app["reason_necessity"][field] = "   "
         errors, _ = bcr.validate_application(app, schema=schema)
@@ -858,14 +882,13 @@ def test_reason_necessity_contract():
     )
 
     app = copy.deepcopy(base)
-    app["reason_necessity"]["trigger"] = "  触发来源。 "
     app["reason_necessity"]["problem"] = "问题描述;"
-    app["reason_necessity"]["change"] = "改动内容. "
+    app["reason_necessity"]["impact_if_unchanged"] = "不修复的影响. "
     app["reason_necessity"]["necessity_rationale"] = "不该渲染的依据文本"
     rendered = bcr.render_application(app, schema)
     check_true(
         "reason parts stripped and joined",
-        "【变更原因】：触发来源；问题描述；改动内容。" in rendered,
+        "【变更原因】：问题描述；不修复的影响。" in rendered,
         rendered,
     )
     check_true("necessity_rationale not rendered", "不该渲染的依据文本" not in rendered, rendered)
@@ -916,6 +939,11 @@ def test_schema_contract():
     check("component options", len(props["component"]["enum"]), 4)
     check("subsystem options", len(props["subsystem"]["enum"]), 10)
     check("trigger_source options", len(props["trigger_source"]["enum"]), 10)
+    check(
+        "is_compatible options",
+        props["is_compatible"]["enum"],
+        ["兼容变更", "不兼容变更", "废弃变更"],
+    )
     necessity_props = props["reason_necessity"]["properties"]
     check("necessity options", len(necessity_props["necessity_level"]["enum"]), 5)
     check(
@@ -1181,7 +1209,7 @@ def test_validate_schema_nested_violations():
     cases.append(("chinese enum invalid", bad_enum, "change_type"))
 
     bad_mode = copy.deepcopy(base)
-    bad_mode["is_compatible"] = True
+    bad_mode["is_compatible"] = "兼容变更"
     cases.append(("mode mismatch", bad_mode, "mode"))
 
     bad_version = copy.deepcopy(base)
@@ -1411,12 +1439,12 @@ def test_evidence_guardrails():
     wrong_verdict["source"]["compatibility_conclusion"]["verdict"] = "compatible"
     errors, _ = bcr.validate_application(wrong_verdict, evidence=base_evidence, schema=schema)
     check_true(
-        "compatible verdict requires is_compatible true",
-        any("is_compatible 必须为 true" in e for e in errors),
+        "compatible verdict requires compatible enum",
+        any("is_compatible 必须为「兼容变更」" in e for e in errors),
         str(errors),
     )
     compatible = copy.deepcopy(app)
-    compatible["is_compatible"] = True
+    compatible["is_compatible"] = "兼容变更"
     compatible["incompatibility_response"]["mode"] = "compatible_clarification"
     for point in compatible["incompatibility_response"]["points"]:
         point["response"] = {
@@ -1424,8 +1452,8 @@ def test_evidence_guardrails():
         }
     errors, _ = bcr.validate_application(compatible, evidence=base_evidence, schema=schema)
     check_true(
-        "incompatible verdict requires is_compatible false",
-        any("is_compatible 必须为 false" in e for e in errors),
+        "incompatible verdict requires incompatible enum",
+        any("is_compatible 必须为「不兼容变更」" in e for e in errors),
         str(errors),
     )
 
@@ -2201,6 +2229,80 @@ def test_render_code_fence_hardening():
     check_true("code with 4 backticks uses 5-fence", block4 in rendered, rendered)
 
 
+def test_workspace_output_dir():
+    section("workdir resolves dot-dir and <issueN|prN> path")
+    issue_url = "https://gitcode.com/Cangjie/cangjie_compiler/issues/1483"
+    pr_url = "https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        out = bcr.resolve_workspace_output_dir(bcr.parse_target(issue_url), ws)
+        check("creates .local when no dot-dir", out, ws.resolve() / ".local" / "cangjie-bcr" / "issue1483")
+        check_true("creates output dir", out.is_dir())
+
+        ws2 = Path(tmp) / "w2"
+        ws2.mkdir()
+        (ws2 / ".agents").mkdir()
+        (ws2 / ".agent").mkdir()
+        out = bcr.resolve_workspace_output_dir(bcr.parse_target(pr_url), ws2)
+        check("prefers .agents over .agent", out, ws2.resolve() / ".agents" / "cangjie-bcr" / "pr2673")
+        check_true("does not create .local when dot-dir exists", not (ws2 / ".local").exists())
+
+        ws3 = Path(tmp) / "w3"
+        ws3.mkdir()
+        (ws3 / ".agent").mkdir()
+        out = bcr.resolve_workspace_output_dir(bcr.parse_target(issue_url), ws3)
+        check("falls back to .agent", out, ws3.resolve() / ".agent" / "cangjie-bcr" / "issue1483")
+
+        ws4 = Path(tmp) / "w4"
+        ws4.mkdir()
+        (ws4 / ".local").mkdir()
+        (ws4 / ".agents").mkdir()
+        out = bcr.resolve_workspace_output_dir(bcr.parse_target(pr_url), ws4)
+        check("prefers .local", out, ws4.resolve() / ".local" / "cangjie-bcr" / "pr2673")
+
+        ws5 = Path(tmp) / "w5"
+        ws5.mkdir()
+        (ws5 / ".local").write_text("not a dir", encoding="utf-8")
+        (ws5 / ".agents").mkdir()
+        out = bcr.resolve_workspace_output_dir(bcr.parse_target(issue_url), ws5)
+        check(
+            "skips non-directory .local and uses .agents",
+            out,
+            ws5.resolve() / ".agents" / "cangjie-bcr" / "issue1483",
+        )
+        check_true(".local file untouched", (ws5 / ".local").is_file())
+
+        ws6 = Path(tmp) / "w6"
+        ws6.mkdir()
+        (ws6 / ".local").write_text("not a dir", encoding="utf-8")
+        out_buf6, err_buf6 = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_buf6), contextlib.redirect_stderr(err_buf6):
+            rc6 = bcr.main(["workdir", "--url", issue_url, "--workspace", str(ws6)])
+        check("non-directory .local only fails with exit 2", rc6, 2)
+        check_true(
+            "non-directory .local error explains conflict",
+            "已存在但不是目录" in err_buf6.getvalue(),
+            err_buf6.getvalue(),
+        )
+
+        batch = Path(tmp) / "batch"
+        batch.mkdir()
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            rc = bcr.main(
+                ["workdir", "--url", pr_url, "--workspace", str(batch)]
+            )
+        check("workdir CLI exit 0", rc, 0)
+        reported = Path(out_buf.getvalue().strip())
+        check(
+            "workdir CLI prints created path",
+            reported.resolve(),
+            batch.resolve() / ".local" / "cangjie-bcr" / "pr2673",
+        )
+        check_true("workdir CLI creates path", reported.is_dir())
+
+
 def main() -> int:
     test_parse_target()
     test_conclusion_candidates()
@@ -2216,6 +2318,7 @@ def main() -> int:
     test_collect_multiple_linked_issues_merges_families()
     test_partial_auth_failure_raises()
     test_render_code_fence_hardening()
+    test_workspace_output_dir()
     test_validate_and_render_example()
     test_change_type_consistency_warnings()
     test_validate_rejects_bad_input()

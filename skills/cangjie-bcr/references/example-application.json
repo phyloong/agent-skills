@@ -24,37 +24,36 @@
   "subsystem": "互操作",
   "responsible_domain": "互操作",
   "access_level": "公开接口",
-  "is_compatible": false,
+  "is_compatible": "不兼容变更",
   "version_isolation": "不隔离",
   "domain_version": "1.3.0",
   "change_impact": "开发态&运行态",
   "trigger_source": "研发内部测试bug",
   "reason_necessity": {
-    "trigger": "数组审计组在 aarch64 实测中发现并提交 issue #1483（C FFI 传参结果 sum=1.5，期望 7.5）",
-    "problem": "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数；同时含零长度数组字段的结构体在旧实现中被跳过并误判为 HFA，与 Clang C ABI 不一致。",
-    "change": "修复 IsHomogeneousAggregate 的数组递归与零长度数组处理，使调用约定与 AAPCS64/Clang 对齐。",
+    "problem": "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致。",
+    "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。",
     "necessity_level": "2",
-    "necessity_rationale": "暂按 2 类填写：1.3.0-alpha 阶段、仅涉及 aarch64 C FFI 的细分场景、当前仅见内部审计报告，无外部舆情。"
+    "necessity_rationale": "暂按 2 类填写：1.3.0-alpha 阶段、仅涉及 aarch64 C FFI 的细分场景、当前仅见内部测试反馈，无外部舆情。"
   },
   "incompatibility_response": {
     "mode": "breaking_justification",
     "points": [
       {
         "index": 1,
-        "incompatibility_point": "含非零长度浮点数组的 `@C struct` 可改用浮点寄存器按值传递和返回。以仅含 `VArray<Float64, $2>` 的结构体为例，旧版 `IsHomogeneousAggregate` 拒绝数组成员，`GetMappingArgInfo` 将该结构体映射为 `[2 x i64]`，使用通用寄存器。新版递归展开数组，在元素浮点类型相同、总成员数为 1 至 4 且无额外填充时识别为 HFA，这个例子改用 `d0`、`d1`。仅含 `VArray<Float64, $3>` 的结构体则从指针传参和隐藏返回缓冲区改为浮点寄存器传递。两端混用时可能读到错误的参数或返回值。新增分类用例 `unittests/CodeGen/CGModuleTest.cpp` 覆盖了三个 `Float64` 元素的数组被归为 HFA。受影响的代码生成入口为 `LinuxAarch64CJNativeCGCFFI::GetMappingArgInfo` 和 `MacAArch64CJNativeCGCFFI::GetStructReturnType`。",
+        "incompatibility_point": "aarch64 上含非零长度浮点数组的 `@C struct` 在 C FFI 中由指针或通用寄存器传递改为按 HFA 浮点寄存器传递和返回",
         "response": {
-          "why_must_change": "AAPCS64 要求满足条件的同质浮点聚合按浮点寄存器传参和返回；旧实现漏判 `llvm::ArrayType`，导致含 `VArray` 的 `@C struct` 与 C 编译器生成的代码约定不一致，C 侧读到错误数据（issue #1483 实测 sum=1.5，期望 7.5）。不修正分类器就无法正确支持 VArray 成员的 C FFI。",
-          "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 `@C struct` 的仓颉代码持续得到错误结果，且与 C 代码 ABI 不兼容；开发者只能绕开 `@C struct` 手工拆参或写适配层。",
-          "developer_benefit": "含 VArray 的 `@C struct` 可直接与 C 代码按值互传，行为与 Clang/GCC 的 AAPCS64 约定一致，无需手工包装；本次变更仅限 aarch64 的 HFA 分类路径，x86_64 及非 HFA 场景不受影响。"
+          "why_must_change": "AAPCS64 要求满足条件的同质浮点聚合按浮点寄存器传参和返回；旧版 `IsHomogeneousAggregate` 拒绝 `llvm::ArrayType` 成员，`GetMappingArgInfo` 将结构体映射为 `[2 x i64]` 或指针，与 C 编译器生成的调用约定不一致。以仅含 `VArray<Float64, $3>` 的结构体为例：\n\n```cangjie\n@C\npublic struct Vec3d {\n    public var v: VArray<Float64, $3> = [1.5, 2.5, 3.5]\n}\n\nforeign func sum_vec3d(x: Vec3d): Float64\n```\n\nC 侧 `double sum_vec3d(struct Vec3d x)` 按 AAPCS64 从 `d0..d2` 读取参数，旧版仓颉侧却按指针传递，导致结果错误（期望 7.5）。受影响的代码生成入口为 `LinuxAarch64CJNativeCGCFFI::GetMappingArgInfo` 和 `MacAArch64CJNativeCGCFFI::GetStructReturnType`。",
+          "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 `@C struct` 的仓颉代码持续得到错误结果，并与 C 代码 ABI 不兼容；开发者只能绕开 `@C struct` 手工拆参或另写适配层。仅含 `VArray<Float64, $2>` 的结构体在通用寄存器与浮点寄存器之间、仅含 `VArray<Float64, $3>` 的结构体在指针与浮点寄存器之间失配，新旧产物混用会读到错误的参数或返回值。",
+          "developer_benefit": "含 VArray 的 `@C struct` 可直接与 C 代码按值互传，行为与 Clang/GCC 的 AAPCS64 约定一致，开发者无需手工包装或拆参；本次变化仅限 aarch64 的 HFA 分类路径，x86_64 及非 HFA 场景不受影响。"
         }
       },
       {
         "index": 2,
-        "incompatibility_point": "零长度数组可让既有 HFA 退回通用寄存器。例如，含两个 `Float64` 字段、末尾另有一个 `VArray<Float64, $0>` 的 `@C struct` 大小为 16 字节。旧版跳过零大小字段，按两个 `Float64` 使用 `d0`、`d1`。新版在 `UnwrapNonZeroArrays` 发现零长度数组后拒绝 HFA，该结构改用 `[2 x i64]` 和 `x0`、`x1`。旧产物与按新规则生成的产物混用时，既有按值调用和回调会出现寄存器约定不匹配。依赖旧调用约定的预编译组件须和调用方按同一约定重建，或在边界做 ABI 适配。",
+        "incompatibility_point": "含零长度数组字段的 `@C struct` 在 aarch64 C FFI 中由 HFA 浮点寄存器退回 `[2 x i64]` 通用寄存器传递",
         "response": {
-          "why_must_change": "零长度数组字段若继续被当作可忽略的零尺寸字段，会与本次新增的数组递归规则（`count == 0` 不构成 HFA）冲突，并继续与 Clang C ABI 对该类结构体的非 HFA 处理不一致。修复后统一按非 HFA 传递，避免同一结构体在不同编译器/语言边界出现两套寄存器约定。",
-          "impact_if_unchanged": "含零长度数组的 `@C struct` 仍会被误判为 HFA，与 C 侧按 Clang 生成的非 HFA 调用约定不一致，跨语言按值调用或回调时可能读到错误参数；规则内部也不自洽。",
-          "developer_benefit": "含零长度数组的 `@C struct` 在仓颉与 C/Clang 之间使用同一套 ABI 约定，减少跨语言边界的不一致；受影响方按统一约定重建即可，边界逻辑更可预测。"
+          "why_must_change": "零长度数组字段若继续被当作可忽略的零尺寸字段，会与数组递归规则（`count == 0` 不构成 HFA）冲突，并继续与 Clang C ABI 对该类结构体的非 HFA 处理不一致。例如含两个 `Float64` 字段、末尾另有 `VArray<Float64, $0>` 的 16 字节结构体，旧版跳过零长度字段按 2 成员 HFA 使用 `d0`、`d1`，新版在 `UnwrapNonZeroArrays` 发现零长度数组后拒绝 HFA，统一按非 HFA 传递，避免同一结构体在不同编译器或语言边界出现两套寄存器约定。",
+          "impact_if_unchanged": "含零长度数组的 `@C struct` 仍会被误判为 HFA，与 C 侧按 Clang 生成的非 HFA 调用约定不一致，跨语言按值调用或回调时读到错误参数；旧产物与按新规则生成的产物混用时，既有按值调用和回调出现寄存器约定不匹配，依赖旧约定的预编译组件无法直接链接。",
+          "developer_benefit": "含零长度数组的 `@C struct` 在仓颉与 C/Clang 之间使用同一套 ABI 约定，跨语言边界行为可预测；受影响组件按统一约定重建后即可消除混用风险。"
         }
       }
     ]

@@ -42,8 +42,8 @@
 
 | 原文首行/正文语义 | `verdict` | 申请表分支 |
 |---|---|---|
-| `不兼容` / `未通过` / `不能通过` / `无法通过` / `难以通过` / `不通过` / `没有通过` / `非兼容` | `incompatible` | `is_compatible=false`，`breaking_justification` |
-| `误报` / `兼容` / `通过`（正向语义） | `compatible` | `is_compatible=true`，`compatible_clarification` |
+| `不兼容` / `未通过` / `不能通过` / `无法通过` / `难以通过` / `不通过` / `没有通过` / `非兼容` | `incompatible` | `is_compatible=不兼容变更`（或`废弃变更`），`breaking_justification` |
+| `误报` / `兼容` / `通过`（正向语义） | `compatible` | `is_compatible=兼容变更`，`compatible_clarification` |
 | `待定` / `待确认` / 看不出结论 | `unknown` | 停止填表，向用户确认 |
 
 阅读语义时遵循以下规则（它们是给模型的理解指导，不是脚本里的正则优先级）：
@@ -99,7 +99,7 @@
       "created_at": "2026-12-28T15:11:08+08:00"
     }
   },
-  "is_compatible": true,
+  "is_compatible": "兼容变更",
   "incompatibility_response": {
     "mode": "compatible_clarification",
     "points": [

@@ -52,7 +52,7 @@ foreach ($command in $candidates) {
     exit $LASTEXITCODE
 }
 
-[Console]::Error.WriteLine('[gitcode-breaking-change] No usable Python interpreter found.')
+[Console]::Error.WriteLine('[cangjie-bcr] No usable Python interpreter found.')
 [Console]::Error.WriteLine('  - Tried in order: $env:PYTHON, python, py -3, python3, uv')
 [Console]::Error.WriteLine('  - On Windows, ''python'' may be a Microsoft Store alias; the probe skips it.')
 [Console]::Error.WriteLine('  - Install uv and retry: winget install astral-sh.uv')
