@@ -64,6 +64,7 @@ npx skills init my-skill          # 生成 skills/my-skill/SKILL.md 骨架
 - **deveco-harmonyos** — HarmonyOS/ArkTS 应用开发问题的权威咨询通道：调用本机 deveco agent（`deveco run` CLI）获取权威答案，含环境变量注入、NDJSON 文本过滤、可信度评估与回退策略。
 - **cangjie-lib-analyzer** — 仓颉库深度分析：只需给定项目路径，自动探索元信息（覆盖独立 cjpm 工程与鸿蒙混编模块两种形态）、编排多子代理协作、迭代式红蓝对抗审查，产出证据可追溯的 Markdown 说明报告（用途、组织结构、公开类型、类型关系、底层能力）。**主控只编排**：scout / researcher / merger / writer / red / blue / auditor / reporter 写具体产物，主控只写 run/orchestration/briefs 并读摘要。
 - **deveco-plugin-doctor** — DevEco Studio 第三方插件兼容性体检与修复：按本机 IDE build 判定 `since`/`until` 区间，统计不兼容插件，从 JetBrains 市场解析并校验适配当前 build 与宿主 OS/架构的最新版本，备份后安装、可一键回滚，重启后用 IDE 日志复核运行期失败（按插件归属区分真回归与内置插件噪音）。含离线契约测试。*判定「声明兼容 ≠ 运行可用」，安装前强制确认。*
+- **cangjie-issue-hub** — 仓颉 Issue Hub（cangjie-issue-hub.99se.cn）REST API 操作：查询与分诊问题、乐观锁编辑（`row_version`）、备注、报告附件、闭环评价、改 RN 审批、GitCode 联动、导入、计划报表导出。根目录启动封装（`run.sh` / `run.cmd` / `run.ps1`）+ 零依赖 Python CLI（ASCII 安全输出、令牌只读环境变量、写操作 `--dry-run`、409 不自动重试、一次性 token 默认隐藏）+ 离线契约测试。*契约来自 OpenAPI 0.3.0（60 路径 / 75 操作），常用只读端点已线上实测，写操作以离线契约测试为准。*
 - **qu-ai-wei**（去AI味）— 中文文本去 AI 味：编辑、审阅、改写文章/报告/文案时清除长句、提纲式拼接、抽象名词堆叠、互联网黑话、AI 口吻过渡词、否定式排比、模糊归因和通用乐观结尾，改写成平实具体的中文。*镜像自 `hardydai-cell/qu-ai-wei`（上游 frontmatter `name` 为中文「去AI味」，此处按本仓库约定改为 ASCII 名，触发词留在 description 中）。*
 - **run-and-screenshot** — 运行命令或包装脚本并把终端输出渲染为 PNG 截图：记录 `set -x` 命令轨迹、stdout/stderr 与 PASS/FAIL 结论，支持超时、环境变量、过滤、脱敏、行宽与输出路径。正则参数在执行前预校验，PNG 依赖 `node` + `sharp` 且同样前置检查。仅支持 Linux/macOS 的 bash，Windows 暂不支持。
 
