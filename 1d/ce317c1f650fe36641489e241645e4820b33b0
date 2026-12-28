@@ -1,0 +1,26 @@
+skills/cangjie-bcr/SKILL.md
+  h_ee8a6db81c66e8 88,99
+skills/cangjie-bcr/references/example-application.json
+  h_ee8a6db81c66e8 32-35
+skills/cangjie-bcr/references/example.md
+  h_ee8a6db81c66e8 15-17
+skills/cangjie-bcr/references/field-rules.md
+  h_ee8a6db81c66e8 122-125
+skills/cangjie-bcr/schemas/application.schema.json
+  h_ee8a6db81c66e8 23,257-268,641-642
+skills/cangjie-bcr/scripts/bcr.py
+  h_ee8a6db81c66e8 938-953,1215-1220
+skills/cangjie-bcr/scripts/test_bcr.py
+  h_ee8a6db81c66e8 633-639,792-851,1022-1036,2407
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1dce317c1f650fe36641489e241645e4820b33b0",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
