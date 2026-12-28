@@ -1,0 +1,640 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "不兼容变更申请表 (application)",
+  "description": "GitCode 不兼容变更申请表的机器可读定义。enum 与模板可选值一一对应；x-form 描述渲染为 Markdown 时的字段标签、顺序与固定文案，render 只读本文件，不在脚本里重复枚举。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source",
+    "title",
+    "change_type",
+    "change_type_detail",
+    "reason_category",
+    "component",
+    "subsystem",
+    "responsible_domain",
+    "access_level",
+    "is_compatible",
+    "version_isolation",
+    "domain_version",
+    "change_impact",
+    "trigger_source",
+    "reason_necessity",
+    "incompatibility_response",
+    "adaptation_guide",
+    "analysis"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "来源追溯，不渲染到申请表",
+      "required": ["compatibility_conclusion"],
+      "properties": {
+        "input": { "type": "string" },
+        "issue_url": { "type": "string" },
+        "pr_urls": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "compatibility_conclusion": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "由模型从所选候选结论评论原文判定并填写：verdict 与评论元数据",
+          "required": ["verdict", "comment_id", "pr_url", "author", "created_at"],
+          "properties": {
+            "verdict": { "enum": ["incompatible", "compatible"] },
+            "comment_id": { "type": ["integer", "null"] },
+            "pr_url": { "type": ["string", "null"] },
+            "author": { "type": ["string", "null"] },
+            "created_at": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "title": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 80,
+      "x-form": {
+        "label": "变更标题",
+        "order": 0,
+        "kind": "heading",
+        "hint": "一句话简要概括本次变更"
+      }
+    },
+    "change_type": {
+      "enum": [
+        "API变更",
+        "SDK变更",
+        "UX规格变更",
+        "语言规则变更",
+        "IDE界面变更",
+        "ROM变更",
+        "三方库变更"
+      ],
+      "x-form": { "label": "变更类型", "order": 1 }
+    },
+    "change_type_detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "enum": [
+        "接口原型变更",
+        "接口行为变更",
+        "废弃变更",
+        "删除变更",
+        "历史注释变更",
+        "元服务标签变更",
+        "新增 API 未进行版本隔离",
+        "SDK中通用工具",
+        "SDK中编译工具变更",
+        "SDK构建环境变更",
+        "应用配置文件字段（cjpm.toml）",
+        "视觉布局变更",
+        "交互行为变更",
+        "人因动效声振变更",
+        "工具链行为变更",
+        "语法（cj/ArkUI）规则变更",
+        "代码规范变更",
+        "时序变更",
+        "语言builtin接口变更",
+        "工程管理变更",
+        "编译构建（含流水线）变更",
+        "调测和调试变更",
+        "调优变更",
+        "日志变更",
+        "模拟器相关变更",
+        "命令行工具变更",
+        "NA"
+      ],
+      "x-form": {
+        "label": "变更类型细分",
+        "order": 2,
+        "depends_on": "change_type",
+        "options_by_change_type": {
+          "API变更": [
+            "接口原型变更",
+            "接口行为变更",
+            "废弃变更",
+            "删除变更",
+            "历史注释变更",
+            "元服务标签变更",
+            "新增 API 未进行版本隔离"
+          ],
+          "SDK变更": [
+            "SDK中通用工具",
+            "SDK中编译工具变更",
+            "SDK构建环境变更",
+            "应用配置文件字段（cjpm.toml）"
+          ],
+          "UX规格变更": [
+            "视觉布局变更",
+            "交互行为变更",
+            "人因动效声振变更"
+          ],
+          "语言规则变更": [
+            "工具链行为变更",
+            "语法（cj/ArkUI）规则变更",
+            "代码规范变更",
+            "时序变更",
+            "语言builtin接口变更"
+          ],
+          "IDE界面变更": [
+            "工程管理变更",
+            "编译构建（含流水线）变更",
+            "调测和调试变更",
+            "调优变更",
+            "日志变更",
+            "模拟器相关变更",
+            "命令行工具变更"
+          ],
+          "ROM变更": ["NA"],
+          "三方库变更": ["NA"]
+        }
+      }
+    },
+    "reason_category": {
+      "enum": [
+        "方案设计问题",
+        "实现缺陷bug",
+        "隐私安全问题",
+        "UX规格变化",
+        "语言规则变化",
+        "API规范问题",
+        "上游开源社区触发变更"
+      ],
+      "x-form": { "label": "原因分类", "order": 3 }
+    },
+    "project": {
+      "enum": ["OH", "HO", "2D", null],
+      "x-form": {
+        "label": "归属项目",
+        "order": 4,
+        "optional": true,
+        "hint": "难以区分可不选"
+      }
+    },
+    "component": {
+      "enum": ["SDK", "工具链", "文档", "ArkUI框架"],
+      "x-form": { "label": "归属部件", "order": 5 }
+    },
+    "subsystem": {
+      "enum": [
+        "ArkUI开发框架",
+        "标准库",
+        "运行时",
+        "编译前端",
+        "stdx",
+        "publicAPI&systemAPI",
+        "tools",
+        "driver",
+        "编译后端",
+        "互操作"
+      ],
+      "x-form": { "label": "归属子系统", "order": 6 }
+    },
+    "responsible_domain": {
+      "enum": [
+        "ArkUI开发框架",
+        "标准库",
+        "运行时",
+        "编译前端",
+        "stdx",
+        "publicAPI&systemAPI",
+        "tools",
+        "driver",
+        "编译后端",
+        "互操作"
+      ],
+      "x-form": { "label": "变更归属责任领域", "order": 7 }
+    },
+    "access_level": {
+      "enum": ["系统接口", "公开接口", "其他"],
+      "x-form": { "label": "访问级别", "order": 8 }
+    },
+    "is_compatible": {
+      "type": "boolean",
+      "x-form": {
+        "label": "是否兼容变更",
+        "order": 9,
+        "format": "yesno",
+        "hint": "由所选候选结论评论的 verdict 决定（默认 latest_candidate）；通常为否"
+      }
+    },
+    "version_isolation": {
+      "enum": ["隔离", "不隔离", "无法隔离"],
+      "x-form": { "label": "版本隔离", "order": 10, "default": "不隔离" }
+    },
+    "domain_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "x-form": { "label": "领域内版本号", "order": 11, "default": "1.3.0" }
+    },
+    "change_impact": {
+      "enum": ["开发态", "运行态", "开发态&运行态"],
+      "x-form": { "label": "变更影响", "order": 12 }
+    },
+    "trigger_source": {
+      "enum": [
+        "三方应用需求",
+        "三方应用反馈bug",
+        "自研应用需求",
+        "自研应用反馈bug",
+        "研发内部规划需求",
+        "研发内部测试bug",
+        "安全隐私禁忌需求",
+        "安全隐私禁忌bug",
+        "开源软件版本升级",
+        "产品线诉求"
+      ],
+      "x-form": { "label": "变更触发来源", "order": 13 }
+    },
+    "reason_necessity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "变更原因及必要性：结构化必填，防止要点偏离",
+      "required": [
+        "trigger",
+        "problem",
+        "change",
+        "necessity_level",
+        "necessity_rationale"
+      ],
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "minLength": 1,
+          "description": "谁/什么触发：issue 来源、报告方或需求来源"
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "description": "原来哪里有问题、为什么需要改"
+        },
+        "change": {
+          "type": "string",
+          "minLength": 1,
+          "description": "本次改了什么"
+        },
+        "necessity_level": {
+          "enum": ["0", "1", "2", "3", "4"],
+          "x-form": {
+            "label": "变更必要性",
+            "options": {
+              "0": "安全隐私类、合规类、或严重舆情",
+              "1": "影响头部App",
+              "2": "1年内发布接口，极少量应用依赖，当前修改影响小",
+              "3": "1年以上发布接口，但暂无舆情反馈",
+              "4": "多个应用依赖，但暂无舆情反馈"
+            }
+          }
+        },
+        "necessity_rationale": {
+          "type": "string",
+          "minLength": 1,
+          "description": "为什么选该必要性等级（阶段/影响范围/证据）；不渲染到申请表"
+        }
+      },
+      "x-form": {
+        "label": "变更原因及必要性",
+        "reason_label": "变更原因",
+        "hint": "trigger/problem/change 渲染为【变更原因】：trigger；problem；change。"
+      }
+    },
+    "incompatibility_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "points"],
+      "properties": {
+        "mode": {
+          "enum": ["breaking_justification", "compatible_clarification"]
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "incompatibility_point", "response"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 1 },
+              "incompatibility_point": { "type": "string", "minLength": 1 },
+              "response": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "why_must_change": { "type": "string" },
+                  "impact_if_unchanged": { "type": "string" },
+                  "developer_benefit": { "type": "string" },
+                  "clarification": { "type": "string" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "adaptation_guide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["affected_scenarios", "examples", "behavior_changes", "guidance"],
+      "properties": {
+        "affected_scenarios": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "examples": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "language", "code"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "language": { "type": "string", "minLength": 1 },
+              "code": { "type": "string", "minLength": 1 },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "behavior_changes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scenario", "phase", "before", "after"],
+            "properties": {
+              "scenario": { "type": "string", "minLength": 1 },
+              "phase": { "enum": ["编译", "运行", "编译&运行"] },
+              "before": { "type": "string", "minLength": 1 },
+              "after": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "guidance": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "verification": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "填表依据与待确认项，不渲染到申请表",
+      "required": ["behavior_summary", "evidence_quotes"],
+      "properties": {
+        "issue_summary": { "type": "string" },
+        "behavior_summary": { "type": "string", "minLength": 1 },
+        "change_type_basis": {
+          "enum": ["规范修订", "实现缺陷修正", "其他"],
+          "description": "change_type 的核心判定依据：语言规范是否修订（可选，用于一致性校验）"
+        },
+        "pr_roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "role"],
+            "properties": {
+              "url": { "type": "string" },
+              "role": { "type": "string" },
+              "behavior": { "type": "string" }
+            }
+          }
+        },
+        "field_rationale": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "open_questions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "evidence_quotes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "所选结论评论正文的逐字摘录；validate --evidence 要求覆盖 verdict 行与每个不兼容点",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "is_compatible": { "const": false } },
+        "required": ["is_compatible"]
+      },
+      "then": {
+        "properties": {
+          "incompatibility_response": {
+            "properties": {
+              "mode": { "const": "breaking_justification" },
+              "points": {
+                "items": {
+                  "properties": {
+                    "response": {
+                      "required": [
+                        "why_must_change",
+                        "impact_if_unchanged",
+                        "developer_benefit"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "is_compatible": { "const": true } },
+        "required": ["is_compatible"]
+      },
+      "then": {
+        "properties": {
+          "incompatibility_response": {
+            "properties": {
+              "mode": { "const": "compatible_clarification" },
+              "points": {
+                "items": {
+                  "properties": {
+                    "response": { "required": ["clarification"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "API变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": {
+            "enum": [
+              "接口原型变更",
+              "接口行为变更",
+              "废弃变更",
+              "删除变更",
+              "历史注释变更",
+              "元服务标签变更",
+              "新增 API 未进行版本隔离"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "SDK变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": {
+            "enum": [
+              "SDK中通用工具",
+              "SDK中编译工具变更",
+              "SDK构建环境变更",
+              "应用配置文件字段（cjpm.toml）"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "UX规格变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": {
+            "enum": ["视觉布局变更", "交互行为变更", "人因动效声振变更"]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "语言规则变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": {
+            "enum": [
+              "工具链行为变更",
+              "语法（cj/ArkUI）规则变更",
+              "代码规范变更",
+              "时序变更",
+              "语言builtin接口变更"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "IDE界面变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": {
+            "enum": [
+              "工程管理变更",
+              "编译构建（含流水线）变更",
+              "调测和调试变更",
+              "调优变更",
+              "日志变更",
+              "模拟器相关变更",
+              "命令行工具变更"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "ROM变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": { "enum": ["NA"] }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "change_type": { "const": "三方库变更" } },
+        "required": ["change_type"]
+      },
+      "then": {
+        "properties": {
+          "change_type_detail": { "enum": ["NA"] }
+        }
+      }
+    }
+  ],
+  "x-form": {
+    "field_order": [
+      "title",
+      "change_type",
+      "change_type_detail",
+      "reason_category",
+      "project",
+      "component",
+      "subsystem",
+      "responsible_domain",
+      "access_level",
+      "is_compatible",
+      "version_isolation",
+      "domain_version",
+      "change_impact",
+      "trigger_source"
+    ],
+    "section_headings": {
+      "reason": "### 变更原因及必要性",
+      "adaptation": "### 适配指导"
+    },
+    "response_headings": {
+      "breaking_justification": "【该变更被检测为不兼容，请解释必须变更的理由，不变更会有什么影响？变更了对开发者带来的收益是什么？】：",
+      "compatible_clarification": "【为什么认为是兼容的？】："
+    },
+    "adaptation_labels": {
+      "affected_scenarios": "受影响场景",
+      "examples": "示例代码",
+      "behavior_changes": "变动前后行为对比",
+      "guidance": "适配建议",
+      "verification": "验证方法"
+    },
+    "response_labels": {
+      "why_must_change": "必须变更的理由",
+      "impact_if_unchanged": "不变更的影响",
+      "developer_benefit": "对开发者的收益",
+      "clarification": "澄清"
+    }
+  }
+}

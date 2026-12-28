@@ -1,0 +1,160 @@
+{
+  "schema_version": "1.0",
+  "source": {
+    "input": "https://gitcode.com/Cangjie/cangjie_compiler/pull/2673",
+    "issue_url": "https://gitcode.com/Cangjie/cangjie_compiler/issues/1483",
+    "pr_urls": [
+      "https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673",
+      "https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048"
+    ],
+    "compatibility_conclusion": {
+      "verdict": "incompatible",
+      "comment_id": 214517400,
+      "pr_url": "https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048",
+      "author": "phyloong",
+      "created_at": "2026-12-28T15:11:08+08:00"
+    }
+  },
+  "title": "修复 AArch64 上含 VArray 的 @C struct 的 C FFI HFA 判定与传参约定",
+  "change_type": "SDK变更",
+  "change_type_detail": "SDK中编译工具变更",
+  "reason_category": "实现缺陷bug",
+  "project": null,
+  "component": "工具链",
+  "subsystem": "互操作",
+  "responsible_domain": "互操作",
+  "access_level": "公开接口",
+  "is_compatible": false,
+  "version_isolation": "不隔离",
+  "domain_version": "1.3.0",
+  "change_impact": "开发态&运行态",
+  "trigger_source": "研发内部测试bug",
+  "reason_necessity": {
+    "trigger": "数组审计组在 aarch64 实测中发现并提交 issue #1483（C FFI 传参结果 sum=1.5，期望 7.5）",
+    "problem": "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数；同时含零长度数组字段的结构体在旧实现中被跳过并误判为 HFA，与 Clang C ABI 不一致。",
+    "change": "修复 IsHomogeneousAggregate 的数组递归与零长度数组处理，使调用约定与 AAPCS64/Clang 对齐。",
+    "necessity_level": "2",
+    "necessity_rationale": "暂按 2 类填写：1.3.0-alpha 阶段、仅涉及 aarch64 C FFI 的细分场景、当前仅见内部审计报告，无外部舆情。"
+  },
+  "incompatibility_response": {
+    "mode": "breaking_justification",
+    "points": [
+      {
+        "index": 1,
+        "incompatibility_point": "含非零长度浮点数组的 `@C struct` 可改用浮点寄存器按值传递和返回。以仅含 `VArray<Float64, $2>` 的结构体为例，旧版 `IsHomogeneousAggregate` 拒绝数组成员，`GetMappingArgInfo` 将该结构体映射为 `[2 x i64]`，使用通用寄存器。新版递归展开数组，在元素浮点类型相同、总成员数为 1 至 4 且无额外填充时识别为 HFA，这个例子改用 `d0`、`d1`。仅含 `VArray<Float64, $3>` 的结构体则从指针传参和隐藏返回缓冲区改为浮点寄存器传递。两端混用时可能读到错误的参数或返回值。新增分类用例 `unittests/CodeGen/CGModuleTest.cpp` 覆盖了三个 `Float64` 元素的数组被归为 HFA。受影响的代码生成入口为 `LinuxAarch64CJNativeCGCFFI::GetMappingArgInfo` 和 `MacAArch64CJNativeCGCFFI::GetStructReturnType`。",
+        "response": {
+          "why_must_change": "AAPCS64 要求满足条件的同质浮点聚合按浮点寄存器传参和返回；旧实现漏判 `llvm::ArrayType`，导致含 `VArray` 的 `@C struct` 与 C 编译器生成的代码约定不一致，C 侧读到错误数据（issue #1483 实测 sum=1.5，期望 7.5）。不修正分类器就无法正确支持 VArray 成员的 C FFI。",
+          "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 `@C struct` 的仓颉代码持续得到错误结果，且与 C 代码 ABI 不兼容；开发者只能绕开 `@C struct` 手工拆参或写适配层。",
+          "developer_benefit": "含 VArray 的 `@C struct` 可直接与 C 代码按值互传，行为与 Clang/GCC 的 AAPCS64 约定一致，无需手工包装；本次变更仅限 aarch64 的 HFA 分类路径，x86_64 及非 HFA 场景不受影响。"
+        }
+      },
+      {
+        "index": 2,
+        "incompatibility_point": "零长度数组可让既有 HFA 退回通用寄存器。例如，含两个 `Float64` 字段、末尾另有一个 `VArray<Float64, $0>` 的 `@C struct` 大小为 16 字节。旧版跳过零大小字段，按两个 `Float64` 使用 `d0`、`d1`。新版在 `UnwrapNonZeroArrays` 发现零长度数组后拒绝 HFA，该结构改用 `[2 x i64]` 和 `x0`、`x1`。旧产物与按新规则生成的产物混用时，既有按值调用和回调会出现寄存器约定不匹配。依赖旧调用约定的预编译组件须和调用方按同一约定重建，或在边界做 ABI 适配。",
+        "response": {
+          "why_must_change": "零长度数组字段若继续被当作可忽略的零尺寸字段，会与本次新增的数组递归规则（`count == 0` 不构成 HFA）冲突，并继续与 Clang C ABI 对该类结构体的非 HFA 处理不一致。修复后统一按非 HFA 传递，避免同一结构体在不同编译器/语言边界出现两套寄存器约定。",
+          "impact_if_unchanged": "含零长度数组的 `@C struct` 仍会被误判为 HFA，与 C 侧按 Clang 生成的非 HFA 调用约定不一致，跨语言按值调用或回调时可能读到错误参数；规则内部也不自洽。",
+          "developer_benefit": "含零长度数组的 `@C struct` 在仓颉与 C/Clang 之间使用同一套 ABI 约定，减少跨语言边界的不一致；受影响方按统一约定重建即可，边界逻辑更可预测。"
+        }
+      }
+    ]
+  },
+  "adaptation_guide": {
+    "affected_scenarios": [
+      "aarch64 Linux、macOS arm64 上，通过 `foreign func` 与 C 函数按值传递或返回 `@C struct`，且结构体包含 `VArray<Float32, $N>` / `VArray<Float64, $N>`（含嵌套 `@C struct`，展开后同类型浮点成员 1–4 个）的场景。",
+      "结构体含零长度数组字段（如 `VArray<Float64, $0>`）并作为 C FFI 按值参数、返回值或回调参数的场景。",
+      "上述结构体的旧编译器预编译产物（`.o`/`.so`/静态库）与新编译器产物混合链接，或跨版本回调的场景。"
+    ],
+    "examples": [
+      {
+        "title": "含 VArray<Float64, $3> 的 @C struct 按值传给 C 函数（仓颉侧）",
+        "language": "cangjie",
+        "code": "@C\npublic struct Vec3d {\n    public var v: VArray<Float64, $3> = [1.5, 2.5, 3.5]\n}\n\nforeign func sum_vec3d(x: Vec3d): Float64\n\nunsafe main(): Int64 {\n    let s = sum_vec3d(Vec3d())\n    println(\"sum=${s}\") // 修复前输出 sum=1.5，修复后输出 sum=7.5\n    0\n}",
+        "note": "结构体仅含一个 VArray<Float64, $3> 成员，满足 3 成员 HFA 条件；修复后按 [3 x double] 用 d0..d2 传递。"
+      },
+      {
+        "title": "对应的 C 函数声明（AAPCS64 HFA）",
+        "language": "c",
+        "code": "struct Vec3d {\n    double v[3];\n};\n\ndouble sum_vec3d(struct Vec3d x)\n{\n    return x.v[0] + x.v[1] + x.v[2];\n}",
+        "note": "C 侧按 AAPCS64 从 d0..d2 读取参数；修复前仓颉侧按指针传递，因此读到错误值。"
+      },
+      {
+        "title": "含零长度数组字段的 @C struct（仓颉侧）",
+        "language": "cangjie",
+        "code": "@C\npublic struct ZeroArr {\n    public var a: VArray<Float64, $1> = [1.0]\n    public var z: VArray<Float64, $0> = []\n    public var b: Float64 = 2.0\n}\n\nforeign func sum_zero_arr(s: ZeroArr, x: UInt64, y: UInt64): Float64",
+        "note": "修复前零长度字段被跳过，ZeroArr 按 2 成员 HFA 使用 d0、d1；修复后按 [2 x i64] 使用 x0、x1，与 Clang C ABI 一致。"
+      }
+    ],
+    "behavior_changes": [
+      {
+        "scenario": "`Vec3d { v: VArray<Float64, $3> }` 作为 `foreign func` 参数按值传给 C 函数 `sum_vec3d`",
+        "phase": "编译&运行",
+        "before": "IR 为 `call double @sum_vec3d(%\"record.default:Vec3d\"* ...)`，按指针间接传递；C 侧按 HFA 从 `d0..d2` 读取，实测 `sum=1.5`（错误）",
+        "after": "IR 为 `call double @sum_vec3d([3 x double] ...)`，按 HFA 用 `d0..d2` 传递；实测 `sum=7.5`（正确）"
+      },
+      {
+        "scenario": "`Vec4f`（两个 `Pair`，各含 `VArray<Float32, $2>`）按值传参并返回",
+        "phase": "编译&运行",
+        "before": "非 HFA：按指针传参并使用隐藏返回缓冲区",
+        "after": "识别为 4 成员 `Float32` HFA：按 `[4 x float]` 用浮点寄存器传参和返回"
+      },
+      {
+        "scenario": "`ZeroArr { a: VArray<Float64, $1>; z: VArray<Float64, $0>; b: Float64 }` 按值传给 C 函数",
+        "phase": "编译&运行",
+        "before": "零长度字段被跳过，误判为 2 成员 HFA，使用 `d0`、`d1`",
+        "after": "`UnwrapNonZeroArrays` 拒绝 HFA，按 `[2 x i64]` 使用 `x0`、`x1`，与 Clang C ABI 一致"
+      }
+    ],
+    "guidance": [
+      "统一用同一版本编译器重新编译跨 C FFI 边界的仓颉代码与 C/C++ 代码；不要把旧版本生成的 `.o`/`.so`/静态库与新版本产物混合链接，也不要跨版本传递或回调这些 `@C struct`。",
+      "无法重建的预编译组件若依赖旧调用约定，在边界加 ABI 适配层（例如显式传指针或拆成标量参数），或让组件与调用方使用同一编译器版本。",
+      "含零长度数组字段的结构体不再按 HFA 传递；若业务需要 HFA，去掉零长度数组字段或改为显式标量字段。",
+      "x86_64 及其他非 aarch64 目标行为不变；`Vec5d`（5 个 `Float64`）、`Int3`（`VArray<Int64, $3>`）等非 HFA 结构体仍按指针传递，无需改动。"
+    ],
+    "verification": [
+      "在 aarch64 Linux 上运行 PR #3048 的 C 联动用例 `hfa_varray.cj` / `hfa_varray.c`，确认 `sum_vec3d` 返回 7.5、`round_trip_vec4f` 字段符合预期。",
+      "用 `cjc --target aarch64-linux-gnu --save-temps` 查看 IR：含 VArray 的 HFA 结构体应生成 `[3 x double]` / `[4 x float]` 按值签名，不再是指针或 `byval`。",
+      "macOS arm64 复用同一分类器，需在 macOS arm64 上补做实际运行验证（PR 描述注明未做平台运行验证）。"
+    ]
+  },
+  "analysis": {
+    "issue_summary": "aarch64 Linux 上含 `VArray` 成员的 `@C struct` 未被识别为 HFA，C 函数按 AAPCS64 从 `d0..d2` 读取而仓颉按指针传递，数组审计组实测 `sum=1.5`（期望 7.5）；x86_64 正常。",
+    "change_type_basis": "实现缺陷修正",
+    "behavior_summary": "PR #2673 修改 `src/CodeGen/CJNative/CJNativeCGCFFI.cpp` 的 `LinuxAarch64CJNativeCGCFFI::IsHomogeneousAggregate`：新增 `UnwrapNonZeroArrays` 递归展开嵌套 `llvm::ArrayType`，数组元素为同类型浮点且总成员数 1–4 时判为 HFA；结构体字段中的零长度数组直接返回非 HFA。`MacAArch64CJNativeCGCFFI` 复用同一分类器，参数与返回值入口同步生效。PR #3048 只新增 `foreign011.cj` 与 `hfa_varray.c`/`.cj` 回归用例，不改变产品行为。",
+    "pr_roles": [
+      {
+        "url": "https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673",
+        "role": "编译器修复",
+        "behavior": "修改 IsHomogeneousAggregate 的数组递归与零长度数组处理，并补充 CGModuleTest 单测。"
+      },
+      {
+        "url": "https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048",
+        "role": "回归测试",
+        "behavior": "新增 cross-compile IR 断言与 C 联动运行用例，不改变产品行为。"
+      }
+    ],
+    "field_rationale": {
+      "change_type": "语言规范本身未修订：C FFI 的 HFA 分类是对既定 AAPCS64/Clang ABI 的编译器实现缺陷修复，改动发生在 cjc 编译器代码路径不代表语言规则变更，取「SDK变更」，不是新增或修改公开 API 签名。",
+      "change_type_detail": "规范未变、cjc 编译器 ABI/代码生成实现缺陷修复，取「SDK中编译工具变更」；「工具链行为变更」只用于语言规则修订后由工具链实施的情形。",
+      "reason_category": "issue 为 [Bug]，PR 为 fix(codegen)，根因是 IsHomogeneousAggregate 漏处理 llvm::ArrayType，属于实现缺陷bug。",
+      "component": "改动位于 cjc 编译器代码生成，归入工具链。",
+      "subsystem": "改动位于 CJNativeCGCFFI 的 C FFI 分类器，主选互操作；若按代码目录 CodeGen 归属，可改为编译后端。",
+      "access_level": "@C struct 与 foreign func 是公开语言能力，取公开接口。",
+      "change_impact": "生成代码的 ABI/调用约定变化（开发态），且新旧产物混用会导致运行期读到错误参数（运行态），故为开发态&运行态。",
+      "trigger_source": "issue 由数组审计组在 aarch64 实测发现，属于研发内部测试bug。",
+      "project": "issue/PR 中没有 OH/HO/2D 的归属信息，按模板允许留空。"
+    },
+    "open_questions": [
+      "变更类型边界：当前取「SDK变更」+「SDK中编译工具变更」，判定依据是语言规范未修订（C FFI 调用约定未被修订，属 cjc 编译器 HFA 分类实现缺陷）；若认定 C FFI 调用约定变化属于语言规范修订，应改为「语言规则变更」+「工具链行为变更」。",
+      "归属项目（OH/HO/2D）无法从 issue/PR 判定，暂留空。",
+      "归属子系统/变更归属责任领域按 C FFI 取「互操作」；若按代码目录 CodeGen 归属，应改为「编译后端」。",
+      "变更必要性暂选 2；若 @C struct/VArray 相关接口发布已超过 1 年且无舆情，请改为 3 或 4。",
+      "变更触发来源按 issue 发现方（数组审计组）暂选「研发内部测试bug」，请确认是否应为「研发内部规划需求」。"
+    ],
+    "evidence_quotes": [
+      "【兼容性检查】不兼容（未通过）",
+      "含非零长度浮点数组的 `@C struct` 可改用浮点寄存器按值传递和返回",
+      "零长度数组可让既有 HFA 退回通用寄存器"
+    ]
+  }
+}

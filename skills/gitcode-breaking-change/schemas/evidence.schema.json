@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "不兼容变更申请证据包 (evidence)",
+  "description": "scripts/bcr.py collect 的输出结构：解析后的输入、issue、PR 族、每个 PR 的描述/diff/评论，以及从 PR 族评论中收集的兼容性结论候选评论（保留原文）并标出最新候选。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "input",
+    "issue",
+    "linked_issues",
+    "pr_family",
+    "compatibility_conclusion",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "kind", "repo", "number"],
+      "properties": {
+        "url": { "type": "string" },
+        "kind": { "enum": ["issue", "pr"] },
+        "repo": { "type": "string" },
+        "number": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "repo", "number", "title", "body", "state", "author", "created_at", "updated_at", "labels", "comments"],
+      "properties": {
+        "url": { "type": "string" },
+        "repo": { "type": "string" },
+        "number": { "type": "integer" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "state": { "type": "string" },
+        "author": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "labels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "comments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/comment" }
+        }
+      }
+    },
+    "linked_issues": {
+      "type": "array",
+      "description": "PR 关联的全部 issue；输入为 issue 时只含该 issue。第一个是主 issue。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "repo", "number"],
+        "properties": {
+          "url": { "type": "string" },
+          "repo": { "type": "string" },
+          "number": { "type": "integer" }
+        }
+      }
+    },
+    "pr_family": {
+      "type": "array",
+      "description": "同一 issue 关联的全部 PR，可跨仓库。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "repo",
+          "number",
+          "title",
+          "body",
+          "state",
+          "author",
+          "created_at",
+          "updated_at",
+          "head_branch",
+          "base_branch",
+          "commits",
+          "additions",
+          "deletions",
+          "changed_files",
+          "labels",
+          "diff",
+          "comments"
+        ],
+        "properties": {
+          "url": { "type": "string" },
+          "repo": { "type": "string" },
+          "number": { "type": "integer" },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "state": { "type": "string" },
+          "author": { "type": "string" },
+          "created_at": { "type": "string" },
+          "updated_at": { "type": "string" },
+          "head_branch": { "type": "string" },
+          "base_branch": { "type": "string" },
+          "commits": { "type": "integer" },
+          "additions": { "type": "integer" },
+          "deletions": { "type": "integer" },
+          "changed_files": { "type": "integer" },
+          "labels": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "diff": {
+            "type": "string",
+            "description": "gitcode pr diff 的文本输出；获取失败时为空串并在 warnings 说明。"
+          },
+          "comments": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/pr_comment" }
+          }
+        }
+      }
+    },
+    "compatibility_conclusion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "found",
+        "candidates",
+        "latest_candidate",
+        "warnings"
+      ],
+      "properties": {
+        "found": { "type": "boolean" },
+        "candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/conclusion_candidate" }
+        },
+        "latest_candidate": {
+          "anyOf": [
+            { "$ref": "#/$defs/conclusion_candidate" },
+            { "type": "null" }
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "conclusion_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "comment_id",
+        "pr_url",
+        "author",
+        "created_at",
+        "body",
+        "shared_across_family"
+      ],
+      "properties": {
+        "comment_id": { "type": ["integer", "null"] },
+        "pr_url": { "type": "string" },
+        "author": { "type": "string" },
+        "created_at": { "type": "string" },
+        "body": { "type": "string" },
+        "shared_across_family": { "type": "boolean" }
+      }
+    },
+    "comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "author", "created_at", "body", "comment_type"],
+      "properties": {
+        "id": { "type": ["integer", "null"] },
+        "author": { "type": "string" },
+        "created_at": { "type": "string" },
+        "body": { "type": "string" },
+        "comment_type": { "type": "string" }
+      }
+    },
+    "pr_comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "author", "created_at", "body", "comment_type", "diff_file", "resolved"],
+      "properties": {
+        "id": { "type": ["integer", "null"] },
+        "author": { "type": "string" },
+        "created_at": { "type": "string" },
+        "body": { "type": "string" },
+        "comment_type": { "type": "string" },
+        "diff_file": { "type": "string" },
+        "resolved": { "type": "boolean" }
+      }
+    }
+  }
+}
