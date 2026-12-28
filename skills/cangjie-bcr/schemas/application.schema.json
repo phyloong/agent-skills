@@ -20,6 +20,7 @@
     "domain_version",
     "change_impact",
     "trigger_source",
+    "related_prs",
     "reason_necessity",
     "incompatibility_response",
     "adaptation_guide",
@@ -252,6 +253,18 @@
         "产品线诉求"
       ],
       "x-form": { "label": "变更触发来源", "order": 13 }
+    },
+    "related_prs": {
+      "type": "array",
+      "minItems": 1,
+      "description": "关联 PR：本次不兼容变更关联的全部 PR 链接（PR 族，可跨仓库），每项单行渲染",
+      "items": { "type": "string", "minLength": 1 },
+      "x-form": {
+        "label": "关联 PR",
+        "order": 14,
+        "kind": "multiline",
+        "hint": "多行：每行一个 PR 链接，取自 evidence.pr_family[].url"
+      }
     },
     "reason_necessity": {
       "type": "object",
@@ -625,7 +638,8 @@
       "version_isolation",
       "domain_version",
       "change_impact",
-      "trigger_source"
+      "trigger_source",
+      "related_prs"
     ],
     "section_headings": {
       "reason": "### 变更原因及必要性",

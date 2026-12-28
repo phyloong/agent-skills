@@ -630,6 +630,13 @@ def test_validate_and_render_example():
     )
     check_true("renders title heading", rendered.startswith("## 变更标题："))
     check_true("renders change type", "- 变更类型：" in rendered)
+    check_true(
+        "renders related PRs as multiline field",
+        "- 关联 PR：\n"
+        "  https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673\n"
+        "  https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048\n" in rendered,
+        rendered[:900],
+    )
     check_true("renders empty project", "- 归属项目：\n" in rendered)
     check_true("renders breaking heading", "【该变更被检测为不兼容，请解释必须变更的理由，不变更会有什么影响？变更了对开发者带来的收益是什么？】：" in rendered)
     check_true("omits compatible heading", "【为什么认为是兼容的？】" not in rendered)
@@ -780,6 +787,66 @@ def test_validate_rejects_bad_input():
         point["response"] = {"clarification": "x"}
     errors, _ = bcr.validate_application(wrong_verdict, evidence=evidence, schema=schema)
     check_true("verdict mismatch rejected", any("is_compatible 必须为「不兼容变更」" in e for e in errors))
+
+
+def test_related_prs_field():
+    section("related_prs field contract")
+    schema = bcr.load_schema()
+    base = _load_example()
+
+    missing = copy.deepcopy(base)
+    del missing["related_prs"]
+    errors, _ = bcr.validate_application(missing, schema=schema)
+    check_true(
+        "missing related_prs rejected",
+        any("缺少必填字段: related_prs" in e for e in errors),
+        str(errors),
+    )
+
+    empty = copy.deepcopy(base)
+    empty["related_prs"] = []
+    errors, _ = bcr.validate_application(empty, schema=schema)
+    check_true(
+        "empty related_prs rejected",
+        any("related_prs" in e and "至少需要 1 个元素" in e for e in errors),
+        str(errors),
+    )
+
+    for label, value, expected in (
+        ("whitespace item", ["   "], "不能为空白"),
+        ("multiline item", ["https://gitcode.com/o/r/merge_requests/1\nhttps://gitcode.com/o/r/merge_requests/2"], "单行"),
+        ("padded item", [" https://gitcode.com/o/r/merge_requests/1 "], "首尾空白"),
+        (
+            "duplicate item",
+            [
+                "https://gitcode.com/o/r/merge_requests/1",
+                "https://gitcode.com/o/r/merge_requests/1",
+            ],
+            "重复",
+        ),
+    ):
+        app = copy.deepcopy(base)
+        app["related_prs"] = value
+        errors, _ = bcr.validate_application(app, schema=schema)
+        check_true(
+            f"related_prs rejects {label}",
+            any("related_prs" in e and expected in e for e in errors),
+            str(errors),
+        )
+
+    app = copy.deepcopy(base)
+    app["related_prs"] = [
+        "https://gitcode.com/o/a/merge_requests/1",
+        "https://gitcode.com/o/b/merge_requests/2",
+    ]
+    rendered = bcr.render_application(app, schema)
+    check_true(
+        "related_prs renders one PR per line",
+        "- 关联 PR：\n"
+        "  https://gitcode.com/o/a/merge_requests/1\n"
+        "  https://gitcode.com/o/b/merge_requests/2\n" in rendered,
+        rendered[:900],
+    )
 
 
 def test_reason_necessity_contract():
@@ -952,6 +1019,21 @@ def test_schema_contract():
         (True, True, True),
     )
     check("form field order starts with title", schema["x-form"]["field_order"][0], "title")
+    check_true("related_prs required", "related_prs" in schema["required"], str(schema["required"]))
+    check(
+        "related_prs form label",
+        props["related_prs"]["x-form"]["label"],
+        "关联 PR",
+    )
+    check("related_prs form order", props["related_prs"]["x-form"]["order"], 14)
+    check("related_prs form kind", props["related_prs"]["x-form"]["kind"], "multiline")
+    check("related_prs minItems", props["related_prs"].get("minItems"), 1)
+    check_true(
+        "related_prs last in field order",
+        schema["x-form"]["field_order"][-1] == "related_prs"
+        and len(schema["x-form"]["field_order"]) == 15,
+        str(schema["x-form"]["field_order"]),
+    )
     mapping = props["change_type_detail"]["x-form"]["options_by_change_type"]
     check(
         "detail mapping covers change types",
@@ -2322,6 +2404,7 @@ def main() -> int:
     test_validate_and_render_example()
     test_change_type_consistency_warnings()
     test_validate_rejects_bad_input()
+    test_related_prs_field()
     test_validate_schema_nested_violations()
     test_evidence_guardrails()
     test_reason_necessity_contract()

@@ -29,6 +29,10 @@
   "domain_version": "1.3.0",
   "change_impact": "开发态&运行态",
   "trigger_source": "研发内部测试bug",
+  "related_prs": [
+    "https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673",
+    "https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048"
+  ],
   "reason_necessity": {
     "problem": "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致。",
     "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。",

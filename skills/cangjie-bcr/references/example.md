@@ -12,6 +12,9 @@
 - 领域内版本号：1.3.0
 - 变更影响：开发态&运行态
 - 变更触发来源：研发内部测试bug
+- 关联 PR：
+  https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673
+  https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048
 
 ### 变更原因及必要性
 

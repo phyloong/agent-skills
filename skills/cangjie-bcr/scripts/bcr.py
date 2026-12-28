@@ -935,6 +935,22 @@ def validate_application(app, evidence=_UNSET, schema=None):
         if len(title) > 60:
             warn(f"title 较长（{len(title)} 字符），建议压缩为一句话")
 
+    related_prs = app.get("related_prs")
+    if isinstance(related_prs, list):
+        seen_prs = set()
+        for i, pr_url in enumerate(related_prs, 1):
+            prefix = f"related_prs[{i}]"
+            if _is_whitespace_only(pr_url):
+                err(f"{prefix} 不能为空白")
+            elif isinstance(pr_url, str):
+                if "\n" in pr_url or "\r" in pr_url:
+                    err(f"{prefix} 必须是单行 PR 链接，不能包含换行")
+                elif pr_url.strip() != pr_url:
+                    err(f"{prefix} 不能包含首尾空白")
+                elif pr_url in seen_prs:
+                    err(f"related_prs 包含重复的 PR 链接: {pr_url}")
+                seen_prs.add(pr_url)
+
     reason_necessity = app.get("reason_necessity")
     if isinstance(reason_necessity, dict):
         for field in ("problem", "impact_if_unchanged", "necessity_rationale"):
@@ -1196,6 +1212,12 @@ def render_application(app: dict, schema: dict | None = None) -> str:
     lines.append(f"## {labels['title']}：{app['title']}")
     for key in form["field_order"][1:]:
         value = app.get(key)
+        meta = props.get(key, {}).get("x-form", {})
+        if isinstance(value, list) and meta.get("kind") == "multiline":
+            lines.append(f"- {labels[key]}：")
+            for item in value:
+                lines.append(f"  {item}")
+            continue
         if value is None:
             text = ""
         elif isinstance(value, bool):
