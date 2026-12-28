@@ -1,0 +1,14 @@
+AGENTS.md
+  h_ee8a6db81c66e8 5-12,35-49,51-53,55,79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "74a9f80ed1613e7e2a3e12bee0f0f9e0876c3cf3",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
