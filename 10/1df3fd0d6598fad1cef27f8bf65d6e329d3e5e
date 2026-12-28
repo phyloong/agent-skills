@@ -1,0 +1,34 @@
+AGENTS.md
+  h_ee8a6db81c66e8 5,23,35
+README.md
+  h_ee8a6db81c66e8 67
+skills/cangjie-issue-hub/SKILL.md
+  h_ee8a6db81c66e8 1-119
+skills/cangjie-issue-hub/references/api-reference.md
+  h_ee8a6db81c66e8 1-140
+skills/cangjie-issue-hub/references/enums-and-schemas.md
+  h_ee8a6db81c66e8 1-93
+skills/cangjie-issue-hub/run.cmd
+  h_ee8a6db81c66e8 1-100
+skills/cangjie-issue-hub/run.ps1
+  h_ee8a6db81c66e8 1-59
+skills/cangjie-issue-hub/run.sh
+  h_ee8a6db81c66e8 1-44
+skills/cangjie-issue-hub/scripts/client.py
+  h_ee8a6db81c66e8 1-653
+skills/cangjie-issue-hub/scripts/hub.py
+  h_ee8a6db81c66e8 1-1146
+skills/cangjie-issue-hub/scripts/test_hub.py
+  h_ee8a6db81c66e8 1-1062
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "101df3fd0d6598fad1cef27f8bf65d6e329d3e5e",
+  "prompts": {},
+  "humans": {
+    "h_ee8a6db81c66e8": {
+      "author": "phyloong <phyloong@outlook.com>"
+    }
+  }
+}
