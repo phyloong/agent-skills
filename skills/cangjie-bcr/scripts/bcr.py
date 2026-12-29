@@ -255,6 +255,347 @@ def normalize_issue(data, ref: dict) -> dict:
     }
 
 
+_IR_RECORD_PKG_RE = re.compile(
+    r'%"record\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*):'
+)
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+_CJ_IDENT_SEG = r"(?:`[A-Za-z_][A-Za-z0-9_]*`|[A-Za-z_][A-Za-z0-9_]*)"
+_CJ_PKG_NAME = rf"(?:{_CJ_IDENT_SEG}(?:\.{_CJ_IDENT_SEG})*)"
+_CJ_PACKAGE_RE = re.compile(
+    rf"(?m)^\s*(?:(?:public|protected|internal)\s+)?(?:macro\s+)?package\s+({_CJ_PKG_NAME})"
+)
+_CJ_IMPORT_RE = re.compile(
+    rf"(?m)^\s*(?:(?:public|protected|internal|private)\s+)?import\s+(?:\{{([^}}]*)\}}|({_CJ_PKG_NAME}))"
+)
+_CJ_IMPORT_ITEM_RE = re.compile(rf"^\s*({_CJ_PKG_NAME})")
+_REASON_TRAIL_RE = re.compile(r"[\s。；;.]+$")
+_GIT_C_ESCAPES = {
+    "a": 0x07,
+    "b": 0x08,
+    "f": 0x0C,
+    "n": 0x0A,
+    "r": 0x0D,
+    "t": 0x09,
+    "v": 0x0B,
+    "\\": ord("\\"),
+    '"': ord('"'),
+}
+
+
+def _strip_reason_part(text: str) -> str:
+    return _REASON_TRAIL_RE.sub("", text.strip())
+
+
+def _is_stdlib_pkg(pkg: str) -> bool:
+    return pkg in ("std", "stdx") or pkg.startswith(("std.", "stdx."))
+
+
+def _unescape_git_path(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        inner = raw[1:-1]
+        out = bytearray()
+        i = 0
+        n = len(inner)
+        while i < n:
+            ch = inner[i]
+            if ch == "\\" and i + 1 < n:
+                nxt = inner[i + 1]
+                if nxt in "01234567" and i + 3 < n and all(
+                    c in "01234567" for c in inner[i + 1 : i + 4]
+                ):
+                    byte_val = int(inner[i + 1 : i + 4], 8)
+                    if byte_val <= 0xFF:
+                        out.append(byte_val)
+                        i += 4
+                        continue
+                    out.extend(ch.encode("utf-8"))
+                    i += 1
+                    continue
+                if nxt in _GIT_C_ESCAPES:
+                    out.append(_GIT_C_ESCAPES[nxt])
+                    i += 2
+                    continue
+            out.extend(ch.encode("utf-8"))
+            i += 1
+        return out.decode("utf-8", errors="replace")
+    return raw
+
+
+def _extract_unified_path(raw: str, prefix: str) -> str:
+    cleaned = raw.split("\t", 1)[0].strip()
+    if not cleaned:
+        return ""
+    path = _unescape_git_path(cleaned)
+    if path == "/dev/null":
+        return ""
+    if prefix and path.startswith(prefix):
+        path = path[len(prefix) :]
+    return path
+
+
+def _scan_quoted_token(text: str, start: int) -> tuple[str, int] | None:
+    i = start + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == '"':
+            return text[start : i + 1], i + 1
+        i += 1
+    return None
+
+
+def _parse_diff_git_header(line: str) -> str:
+    rest = line[len("diff --git ") :]
+    if not rest:
+        return ""
+    if rest.startswith('"'):
+        first = _scan_quoted_token(rest, 0)
+        if first is None:
+            return ""
+        first_tok, pos = first
+        while pos < len(rest) and rest[pos] == " ":
+            pos += 1
+        second_raw = rest[pos:]
+        if second_raw.startswith('"'):
+            second = _scan_quoted_token(second_raw, 0)
+            second_tok = second[0] if second is not None else second_raw
+        else:
+            second_tok = second_raw
+        return _extract_unified_path(second_tok, "b/") or _extract_unified_path(
+            first_tok, "a/"
+        )
+
+    if len(rest) % 2 == 1:
+        mid = len(rest) // 2
+        if rest[mid] == " ":
+            left = rest[:mid]
+            right = rest[mid + 1 :]
+            if left.startswith("a/") and right.startswith("b/") and left[2:] == right[2:]:
+                return right[2:]
+
+    quoted_b = rest.rfind(' "b/')
+    if quoted_b != -1:
+        second_raw = rest[quoted_b + 1 :]
+        second = _scan_quoted_token(second_raw, 0)
+        second_tok = second[0] if second is not None else second_raw
+        return _extract_unified_path(second_tok, "b/")
+
+    b_idx = rest.rfind(" b/")
+    if b_idx != -1:
+        return _extract_unified_path(rest[b_idx + 1 :], "b/")
+    return _extract_unified_path(rest, "a/")
+
+
+def _strip_cj_comments_and_strings(code: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and code[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if code[i] == "/" and i + 1 < n and code[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif code[i] == "*" and i + 1 < n and code[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if code[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            continue
+        if ch == "#":
+            j = i
+            while j < n and code[j] == "#":
+                j += 1
+            if j < n and code[j] in ('"', "'"):
+                quote = code[j]
+                hashes = j - i
+                closer = quote + "#" * hashes
+                i = j + 1
+                while i < n:
+                    if code.startswith(closer, i):
+                        i += len(closer)
+                        break
+                    if code[i] == "\n":
+                        out.append("\n")
+                    i += 1
+                out.append(" ")
+                continue
+        if code.startswith('"""', i) or code.startswith("'''", i):
+            delim = code[i : i + 3]
+            i += 3
+            while i < n:
+                if code[i] == "\\" and i + 1 < n:
+                    if code[i + 1] == "\n":
+                        out.append("\n")
+                    i += 2
+                    continue
+                if code.startswith(delim, i):
+                    i += 3
+                    break
+                if code[i] == "\n":
+                    out.append("\n")
+                i += 1
+            out.append(" ")
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n:
+                if code[i] == "\\" and i + 1 < n:
+                    if code[i + 1] == "\n":
+                        out.append("\n")
+                    i += 2
+                    continue
+                if code[i] == quote:
+                    i += 1
+                    break
+                if code[i] == "\n":
+                    out.append("\n")
+                i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _add_pkg_prefixes(pkgs: set[str], raw_path: str):
+    parts = raw_path.replace("`", "").split(".")
+    for end in range(1, len(parts) + 1):
+        pkgs.add(".".join(parts[:end]))
+
+
+def _extract_cj_example_packages(code: str) -> set[str]:
+    cleaned = _strip_cj_comments_and_strings(code)
+    pkgs: set[str] = set()
+    declared = _CJ_PACKAGE_RE.findall(cleaned)
+    if declared:
+        for raw_pkg in declared:
+            pkgs.add(raw_pkg.replace("`", ""))
+    else:
+        pkgs.add("default")
+    for group_body, single_imp in _CJ_IMPORT_RE.findall(cleaned):
+        if single_imp:
+            _add_pkg_prefixes(pkgs, single_imp)
+            continue
+        for item in group_body.split(","):
+            match = _CJ_IMPORT_ITEM_RE.match(item)
+            if match:
+                _add_pkg_prefixes(pkgs, match.group(1))
+    return pkgs
+
+
+def parse_diff_files(diff: str) -> list[str]:
+    """Extract changed file paths from unified diff headers, deduplicated in order."""
+    if not isinstance(diff, str) or not diff:
+        return []
+    files: list[str] = []
+    seen: set[str] = set()
+
+    def add(path: str | None):
+        if not path or path == "/dev/null" or path in seen:
+            return
+        seen.add(path)
+        files.append(path)
+
+    lines = diff.splitlines()
+    git_indices = [i for i, line in enumerate(lines) if line.startswith("diff --git ")]
+    if git_indices:
+        for idx, start in enumerate(git_indices):
+            end = git_indices[idx + 1] if idx + 1 < len(git_indices) else len(lines)
+            header_path = ""
+            rename_or_copy = ""
+            minus_path = ""
+            plus_path = ""
+            for line in lines[start + 1 : end]:
+                if line.startswith("@@ "):
+                    break
+                if line.startswith("rename to "):
+                    rename_or_copy = _extract_unified_path(line[len("rename to ") :], "")
+                elif line.startswith("copy to ") and not rename_or_copy:
+                    rename_or_copy = _extract_unified_path(line[len("copy to ") :], "")
+                elif line.startswith("--- ") and not minus_path:
+                    minus_path = _extract_unified_path(line[4:], "a/")
+                elif line.startswith("+++ ") and not plus_path:
+                    plus_path = _extract_unified_path(line[4:], "b/")
+            header_path = (
+                rename_or_copy
+                or plus_path
+                or minus_path
+                or _parse_diff_git_header(lines[start])
+            )
+            add(header_path)
+        return files
+
+    i = 0
+    n = len(lines)
+    old_rem = 0
+    new_rem = 0
+    while i < n:
+        line = lines[i]
+        if old_rem > 0 or new_rem > 0:
+            if line.startswith("\\ "):
+                i += 1
+                continue
+            if line.startswith("-"):
+                old_rem = max(0, old_rem - 1)
+                i += 1
+                continue
+            if line.startswith("+"):
+                new_rem = max(0, new_rem - 1)
+                i += 1
+                continue
+            if line == "" or line.startswith(" "):
+                old_rem = max(0, old_rem - 1)
+                new_rem = max(0, new_rem - 1)
+                i += 1
+                continue
+            old_rem = 0
+            new_rem = 0
+
+        hunk_match = _HUNK_HEADER_RE.match(line)
+        if hunk_match:
+            old_rem = int(hunk_match.group(1)) if hunk_match.group(1) is not None else 1
+            new_rem = int(hunk_match.group(2)) if hunk_match.group(2) is not None else 1
+            i += 1
+            continue
+
+        if i + 1 < n and line.startswith("--- ") and lines[i + 1].startswith("+++ "):
+            minus_raw = line[4:].split("\t", 1)[0].strip()
+            plus_raw = lines[i + 1][4:].split("\t", 1)[0].strip()
+            minus_unesc = _unescape_git_path(minus_raw)
+            plus_unesc = _unescape_git_path(plus_raw)
+            looks_like_pair = (
+                minus_unesc.startswith("a/")
+                or minus_unesc == "/dev/null"
+                or plus_unesc.startswith("b/")
+                or plus_unesc == "/dev/null"
+                or (i + 2 < n and lines[i + 2].startswith("@@ "))
+            )
+            if looks_like_pair:
+                plus_path = _extract_unified_path(lines[i + 1][4:], "b/")
+                minus_path = _extract_unified_path(line[4:], "a/")
+                add(plus_path or minus_path)
+                i += 2
+                continue
+        i += 1
+    return files
+
+
 def normalize_pr(data, ref: dict, diff: str) -> dict:
     if isinstance(data, dict) and isinstance(data.get("pull_request"), dict):
         pr = data["pull_request"]
@@ -287,6 +628,7 @@ def normalize_pr(data, ref: dict, diff: str) -> dict:
         "additions": _int(pr.get("additions")),
         "deletions": _int(pr.get("deletions")),
         "changed_files": _int(pr.get("changed_files")),
+        "diff_files": parse_diff_files(diff or ""),
         "labels": _label_names(pr.get("labels")),
         "diff": diff or "",
         "comments": _normalize_pr_comments(comments_raw),
@@ -956,6 +1298,37 @@ def validate_application(app, evidence=_UNSET, schema=None):
         for field in ("problem", "impact_if_unchanged", "necessity_rationale"):
             if _is_whitespace_only(reason_necessity.get(field)):
                 err(f"reason_necessity.{field} 不能为空白")
+        for field in ("problem", "impact_if_unchanged"):
+            val = reason_necessity.get(field)
+            if isinstance(val, str) and val.strip() and not _strip_reason_part(val):
+                err(f"reason_necessity.{field} 不能仅包含标点")
+        problem_val = reason_necessity.get("problem")
+        impact_val = reason_necessity.get("impact_if_unchanged")
+        has_multiline_or_fence = any(
+            isinstance(val, str) and ("\n" in val or "\r" in val or "```" in val or "~~~" in val)
+            for val in (problem_val, impact_val)
+        )
+        if has_multiline_or_fence:
+            warn(
+                "reason_necessity 应为单行简明概述，不要包含换行或代码块；"
+                "技术细节请放到二选一或适配指导"
+            )
+        if (
+            isinstance(problem_val, str)
+            and isinstance(impact_val, str)
+            and problem_val.strip()
+            and impact_val.strip()
+        ):
+            clean_problem = _strip_reason_part(problem_val)
+            clean_impact = _strip_reason_part(impact_val)
+            if clean_problem and clean_impact:
+                combined_len = len(clean_problem) + len(clean_impact)
+                if combined_len > 160:
+                    warn(
+                        f"reason_necessity 合并后较长（{combined_len} 字符），"
+                        "建议 ≤ 150 字符（超过 160 字符触发 warning），从用户视角简明概括现象与直接影响；"
+                        "原理、测试数值与未验证平台备注放到二选一或适配指导"
+                    )
 
     is_compatible = app.get("is_compatible")
     response = app.get("incompatibility_response")
@@ -1002,6 +1375,7 @@ def validate_application(app, evidence=_UNSET, schema=None):
                 if _is_whitespace_only(scenario):
                     err(f"adaptation_guide.affected_scenarios[{i}] 不能为空白")
         examples = guide.get("examples")
+        example_pkgs: set[str] = set()
         if isinstance(examples, list):
             for i, example in enumerate(examples, 1):
                 if not isinstance(example, dict):
@@ -1010,7 +1384,19 @@ def validate_application(app, evidence=_UNSET, schema=None):
                 for field in ("title", "language", "code"):
                     if _is_whitespace_only(example.get(field)):
                         err(f"{prefix}.{field} 不能为空白")
+                if "source" in example and _is_whitespace_only(example.get("source")):
+                    err(f"{prefix}.source 不能为空白")
+                lang = example.get("language")
+                code = example.get("code")
+                if (
+                    isinstance(lang, str)
+                    and lang.strip().lower() in ("cangjie", "cj")
+                    and isinstance(code, str)
+                    and code.strip()
+                ):
+                    example_pkgs.update(_extract_cj_example_packages(code))
         changes = guide.get("behavior_changes")
+        ir_pkgs: set[str] = set()
         if isinstance(changes, list):
             for i, change in enumerate(changes, 1):
                 if not isinstance(change, dict):
@@ -1019,6 +1405,44 @@ def validate_application(app, evidence=_UNSET, schema=None):
                 for field in ("scenario", "before", "after"):
                     if _is_whitespace_only(change.get(field)):
                         err(f"{prefix}.{field} 不能为空白")
+                if "context" in change and _is_whitespace_only(change.get("context")):
+                    err(f"{prefix}.context 不能为空白")
+                before_text = change.get("before")
+                after_text = change.get("after")
+                before_pkgs = (
+                    {
+                        pkg
+                        for pkg in _IR_RECORD_PKG_RE.findall(before_text)
+                        if not _is_stdlib_pkg(pkg)
+                    }
+                    if isinstance(before_text, str)
+                    else set()
+                )
+                after_pkgs = (
+                    {
+                        pkg
+                        for pkg in _IR_RECORD_PKG_RE.findall(after_text)
+                        if not _is_stdlib_pkg(pkg)
+                    }
+                    if isinstance(after_text, str)
+                    else set()
+                )
+                if before_pkgs and after_pkgs and before_pkgs != after_pkgs:
+                    warn(
+                        f"{prefix} 的 before 与 after 使用了不同的包前缀 "
+                        f"（before: {sorted(before_pkgs)}，after: {sorted(after_pkgs)}），"
+                        "请确认是否同源同口径对照"
+                    )
+                ir_pkgs.update(before_pkgs)
+                ir_pkgs.update(after_pkgs)
+        if example_pkgs and ir_pkgs:
+            missing_pkgs = sorted(ir_pkgs - example_pkgs)
+            if missing_pkgs:
+                warn(
+                    "行为对比表 IR 中的包前缀 "
+                    f"（{missing_pkgs}）与仓颉示例代码声明的包名 "
+                    f"（{sorted(example_pkgs)}）不一致，请核对示例代码的 package 声明"
+                )
         guidance = guide.get("guidance")
         if isinstance(guidance, list):
             for i, item in enumerate(guidance, 1):
@@ -1233,7 +1657,7 @@ def render_application(app: dict, schema: dict | None = None) -> str:
     reason_prop = props["reason_necessity"]
     reason_label = reason_prop["x-form"]["reason_label"]
     parts = [
-        str(reason_necessity[field]).strip().rstrip("。；;.")
+        _strip_reason_part(str(reason_necessity[field]))
         for field in reason_prop["x-form"]["parts"]
     ]
     lines.append(f"【{reason_label}】：{'；'.join(parts)}。")

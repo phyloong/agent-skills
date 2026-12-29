@@ -18,7 +18,7 @@
 
 ### 变更原因及必要性
 
-【变更原因】：aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致；aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。
+【变更原因】：在 aarch64 Linux 和 macOS arm64 上，通过 C FFI 按值传递或返回含浮点 VArray 或零长度数组字段的 @C struct 时，仓颉侧与 C 侧调用约定不一致；受影响场景会持续产生错误结果，无法与 Clang/GCC 编译的 C 代码正确互操作。
 
 【变更必要性】：2：1年内发布接口，极少量应用依赖，当前修改影响小
 
@@ -128,7 +128,7 @@ foreign func sum_zero_arr(s: ZeroArr, x: UInt64, y: UInt64): Float64
 |---|---|---|---|
 | `Vec3d { v: VArray<Float64, $3> }` 作为 `foreign func` 参数按值传给 C 函数 `sum_vec3d` | 编译&运行 | IR 为 `call double @sum_vec3d(%"record.default:Vec3d"* ...)`，按指针间接传递；C 侧按 HFA 从 `d0..d2` 读取，实测 `sum=1.5`（错误） | IR 为 `call double @sum_vec3d([3 x double] ...)`，按 HFA 用 `d0..d2` 传递；实测 `sum=7.5`（正确） |
 | `Vec4f`（两个 `Pair`，各含 `VArray<Float32, $2>`）按值传参并返回 | 编译&运行 | 非 HFA：按指针传参并使用隐藏返回缓冲区 | 识别为 4 成员 `Float32` HFA：按 `[4 x float]` 用浮点寄存器传参和返回 |
-| `ZeroArr { a: VArray<Float64, $1>; z: VArray<Float64, $0>; b: Float64 }` 按值传给 C 函数 | 编译&运行 | 零长度字段被跳过，误判为 2 成员 HFA，使用 `d0`、`d1` | `UnwrapNonZeroArrays` 拒绝 HFA，按 `[2 x i64]` 使用 `x0`、`x1`，与 Clang C ABI 一致 |
+| `ZeroArr { a: VArray<Float64, $1>; z: VArray<Float64, $0>; b: Float64 }` 按值传给 C 函数 | 编译&运行 | 零长度字段被跳过，误判为 2 成员 HFA，使用 `d0`、`d1` | 按非 HFA 处理，以 `[2 x i64]` 使用 `x0`、`x1`，与 Clang C ABI 一致 |
 
 **适配建议**
 

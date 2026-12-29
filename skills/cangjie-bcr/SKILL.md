@@ -66,7 +66,7 @@ bcr collect --url <url> --out "$ART_DIR/evidence.json"
 读取 `$ART_DIR/evidence.json`：
 
 - `issue`：描述、状态、标签、评论。
-- `pr_family[]`：每个 PR 的 `title` / `body` / `diff` / `comments`。区分修复 PR 与测试/配套 PR，写进 `analysis.pr_roles`。
+- `pr_family[]`：每个 PR 的 `title` / `body` / `diff` / `diff_files` / `comments`（`diff_files` 由 `collect` 从 diff 头部解析改动文件路径）。区分修复 PR 与测试/配套 PR，写进 `analysis.pr_roles`。
 - `compatibility_conclusion`：`found`、`candidates[]`（每条候选评论的原文 `body` 与元数据 `comment_id` / `pr_url` / `author` / `created_at` / `shared_across_family`）、`latest_candidate`、`warnings`。
 
 阅读候选评论原文，由**模型**完成：判定 `verdict`、提取不兼容点、读取依据与提交地址，规则见 [references/compatibility-conclusion.md](references/compatibility-conclusion.md)。脚本不做这些解析。
@@ -84,11 +84,18 @@ bcr collect --url <url> --out "$ART_DIR/evidence.json"
 - `change_type` 判据是语言规范本身是否修订，而不是变化发生在哪个代码路径：规范未变、仅 cjc/cjpm/cjlint 等编译工具的实现或行为（含诊断、代码生成、ABI 缺陷修复）变化 → `SDK变更` + `SDK中编译工具变更`；仅规范修订后由工具链实施才用 `语言规则变更` + `工具链行为变更`。边界类型须在 `analysis.open_questions` 写出当前取值、判定依据与备选值；可用可选字段 `analysis.change_type_basis`（`规范修订` / `实现缺陷修正` / `其他`）记录核心依据。
 - `change_type_detail` 必须从 `change_type` 对应的细分枚举中选 1 项（`ROM变更` / `三方库变更` 固定 `NA`），逐字匹配见 [references/field-rules.md](references/field-rules.md#变更类型细分-change_type_detail)。
 - `incompatibility_response.mode` 与 `is_compatible` 联动：不兼容填 `breaking_justification`，每条先写**一行** `incompatibility_point`，再写 `why_must_change`（必须变更的理由，可带示例场景代码）/ `impact_if_unchanged`（不变更会有什么影响）/ `developer_benefit`（变更了对开发者的收益）三个部分；兼容填 `compatible_clarification`，每条同样一行 `incompatibility_point` + `clarification` 部分。`incompatibility_response.points` 的 `index` 必须从 1 连续递增并覆盖你从结论原文提取的每一条，不得漏条；即使兼容/误报且候选正文无编号或仅一行，也至少写 1 条（`index=1`）并逐条写 `clarification`，`evidence_quotes` 至少 2 条互不相同的原文连续摘录（整行/verdict 行 + 另一段或核心判定短语）。
-- `reason_necessity` 为必填对象，四个子字段都要写：`problem`（问题是什么：现象、触发条件、机制；只写问题本身，**不写**谁发现/提交 issue 等发现活动，也不写修复方案或改动动作）、`impact_if_unchanged`（不修复有什么影响：错误结果、ABI/互操作不兼容、受阻场景）、`necessity_level`（`0`–`4` 选 1，见 [references/field-rules.md](references/field-rules.md#变更原因及必要性-reason_necessity)）、`necessity_rationale`（选级依据，不渲染）。三个文本字段不得为空或仅空白；渲染为 `【变更原因】：problem；impact_if_unchanged。` 与 `【变更必要性】：<level>：<说明>`。
+- `reason_necessity` 为必填对象，四个子字段都要写：`problem`（从用户视角一句话简述什么场景下出现什么错误；**不写**发现活动、修复动作，也**不写**编译器内部原理/寄存器/类名、具体测试数值、优化级别矩阵或未验证平台备注）、`impact_if_unchanged`（一句话写不修复的直接后果，不重复 `problem` 已写前提）、`necessity_level`（`0`–`4` 选 1，见 [references/field-rules.md](references/field-rules.md#变更原因及必要性-reason_necessity)）、`necessity_rationale`（选级依据，不渲染）。三个文本字段不得为空或仅空白；两段建议合计 ≤ 150 字符，保持单行无换行、无代码块（去尾标点后合计超过 160 字符或含换行/代码块触发 warning）；渲染为 `【变更原因】：problem；impact_if_unchanged。` 与 `【变更必要性】：<level>：<说明>`。
 - `related_prs` 必填：列出 `evidence.pr_family[].url` 的全部关联 PR 链接（跨仓库保持各自 URL，去重保序，修复/测试/配套 PR 均列入），申请表按「关联 PR（多行）」逐行渲染。
 - 默认值：`domain_version` = `1.3.0`，`version_isolation` = `不隔离`；`project` 难以区分时填 `null`。
 - 无法从证据确定的字段（归属项目/部件/子系统、变更必要性、触发来源等）给出最可能值，把理由与备选写进 `analysis.field_rationale` / `analysis.open_questions`，在最终回复里列出待确认项。
-- 适配指导按 [references/adaptation-guide.md](references/adaptation-guide.md)：开发者视角，包含受影响场景、示例代码、变动前后编译/运行行为对比、适配与验证建议。
+- 适配指导按 [references/adaptation-guide.md](references/adaptation-guide.md)：开发者视角，包含受影响场景、示例代码、同口径的变动前后编译/运行行为对比、适配与验证建议。`examples[].source` 与 `behavior_changes[].context` 为可选追溯字段（不渲染），用于记录示例来源与前后对比的共同前提。
+
+写完 `application.json` 后做 4 条终检：
+
+1. `【变更原因】` 是否简明易懂（用户视角 1–2 句，无内部原理/类名/用例数值/未验证平台备注）？
+2. 证据是否同源同口径（`before`/`after` 与示例代码同工具/同包/同参数；实测范围与代码推导分开且未验证平台放在适配指导与 `analysis`）？
+3. 结论是否逐点且无偏移（编号点及内部关键子句全覆盖，未把“PR 未提供”放大为“技术上不可能”）？
+4. 外部规范与全称表述是否克制（引用公开规范有依据，无证据的“所有/全部/均”已降级为受限范围）？
 
 ### 4. 校验
 
@@ -96,7 +103,7 @@ bcr collect --url <url> --out "$ART_DIR/evidence.json"
 bcr validate "$ART_DIR/application.json" --evidence "$ART_DIR/evidence.json"
 ```
 
-校验：按 `application.schema.json` 校验结构（含 `reason_necessity` 的 `problem` / `impact_if_unchanged` / `necessity_level` / `necessity_rationale` 必填要素与空白检查）、嵌套约束、枚举值与二选一分支，并核对不兼容点 `index` 连续、`incompatibility_point` 为单行、`related_prs` 每项为非空单行且不重复、每个不兼容点回应完整、适配指导含场景/代码/前后对比。带 `--evidence` 时做机械护栏：候选非空、`source.compatibility_conclusion` 与候选评论按 `comment_id + pr_url` 匹配、`verdict` 与 `is_compatible` 分支一致、`analysis.evidence_quotes` 逐字摘录计数（空白归一化子串匹配，至少 verdict 行 1 条 + 每个不兼容点 1 条互不重复）、选中非 `latest_candidate` 时 warning、`source.issue_url` 与 evidence 不一致时 warning。校验**不判断语义等价性、摘录诚实性或 verdict 是否正确**。有 error 必须修正后重跑；warning 可保留（如待确认字段）。`--strict` 把 warning 也视为失败，`--json` 输出机器可读结果。带 `--evidence` 时，若没有候选结论（`found` 不为 `true` 或 `candidates` 为空），按校验失败处理。退出码：`0` 校验通过；`3` 校验失败；`2` 参数或 JSON 解析错误。
+校验：按 `application.schema.json` 校验结构（含 `reason_necessity` 的 `problem` / `impact_if_unchanged` / `necessity_level` / `necessity_rationale` 必填要素与空白/纯标点检查）、嵌套约束、枚举值与二选一分支，并核对不兼容点 `index` 连续、`incompatibility_point` 为单行、`related_prs` 每项为非空单行且不重复、每个不兼容点回应完整、适配指导含场景/代码/前后对比（及可选 `source`/`context` 非空白）。另含质量与一致性 warning（如 `title` 超长、`change_type` 分类冲突、`open_questions` 待确认、`reason_necessity` 去尾标点后合并超过 160 字符或含换行/代码块、以及行为对比表 `before`/`after` 或仓颉示例 `package`/`import` 与 IR 的 `%"record.<pkg>:` 包前缀不一致）。带 `--evidence` 时做机械护栏：候选非空、`source.compatibility_conclusion` 与候选评论按 `comment_id + pr_url` 匹配、`verdict` 与 `is_compatible` 分支一致、`analysis.evidence_quotes` 逐字摘录计数（空白归一化子串匹配，至少 verdict 行 1 条 + 每个不兼容点 1 条互不重复）、选中非 `latest_candidate` 时 warning、`source.issue_url` 与 evidence 不一致时 warning。校验**不判断语义等价性、摘录诚实性或 verdict 是否正确**。有 error 必须修正后重跑；warning 可保留（如待确认字段）。`--strict` 把 warning 也视为失败，`--json` 输出机器可读结果。带 `--evidence` 时，若没有候选结论（`found` 不为 `true` 或 `candidates` 为空），按校验失败处理。退出码：`0` 校验通过；`3` 校验失败；`2` 参数或 JSON 解析错误。
 
 ### 5. 渲染并交付
 

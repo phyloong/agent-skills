@@ -34,8 +34,8 @@
     "https://gitcode.com/Cangjie/cangjie_test/merge_requests/3048"
   ],
   "reason_necessity": {
-    "problem": "aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致。",
-    "impact_if_unchanged": "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。",
+    "problem": "在 aarch64 Linux 和 macOS arm64 上，通过 C FFI 按值传递或返回含浮点 VArray 或零长度数组字段的 @C struct 时，仓颉侧与 C 侧调用约定不一致",
+    "impact_if_unchanged": "受影响场景会持续产生错误结果，无法与 Clang/GCC 编译的 C 代码正确互操作",
     "necessity_level": "2",
     "necessity_rationale": "暂按 2 类填写：1.3.0-alpha 阶段、仅涉及 aarch64 C FFI 的细分场景、当前仅见内部测试反馈，无外部舆情。"
   },
@@ -73,7 +73,8 @@
         "title": "含 VArray<Float64, $3> 的 @C struct 按值传给 C 函数（仓颉侧）",
         "language": "cangjie",
         "code": "@C\npublic struct Vec3d {\n    public var v: VArray<Float64, $3> = [1.5, 2.5, 3.5]\n}\n\nforeign func sum_vec3d(x: Vec3d): Float64\n\nunsafe main(): Int64 {\n    let s = sum_vec3d(Vec3d())\n    println(\"sum=${s}\") // 修复前输出 sum=1.5，修复后输出 sum=7.5\n    0\n}",
-        "note": "结构体仅含一个 VArray<Float64, $3> 成员，满足 3 成员 HFA 条件；修复后按 [3 x double] 用 d0..d2 传递。"
+        "note": "结构体仅含一个 VArray<Float64, $3> 成员，满足 3 成员 HFA 条件；修复后按 [3 x double] 用 d0..d2 传递。",
+        "source": "PR #3048 hfa_varray.cj"
       },
       {
         "title": "对应的 C 函数声明（AAPCS64 HFA）",
@@ -93,7 +94,8 @@
         "scenario": "`Vec3d { v: VArray<Float64, $3> }` 作为 `foreign func` 参数按值传给 C 函数 `sum_vec3d`",
         "phase": "编译&运行",
         "before": "IR 为 `call double @sum_vec3d(%\"record.default:Vec3d\"* ...)`，按指针间接传递；C 侧按 HFA 从 `d0..d2` 读取，实测 `sum=1.5`（错误）",
-        "after": "IR 为 `call double @sum_vec3d([3 x double] ...)`，按 HFA 用 `d0..d2` 传递；实测 `sum=7.5`（正确）"
+        "after": "IR 为 `call double @sum_vec3d([3 x double] ...)`，按 HFA 用 `d0..d2` 传递；实测 `sum=7.5`（正确）",
+        "context": "cjc --target aarch64-linux-gnu（默认包 default）"
       },
       {
         "scenario": "`Vec4f`（两个 `Pair`，各含 `VArray<Float32, $2>`）按值传参并返回",
@@ -105,7 +107,7 @@
         "scenario": "`ZeroArr { a: VArray<Float64, $1>; z: VArray<Float64, $0>; b: Float64 }` 按值传给 C 函数",
         "phase": "编译&运行",
         "before": "零长度字段被跳过，误判为 2 成员 HFA，使用 `d0`、`d1`",
-        "after": "`UnwrapNonZeroArrays` 拒绝 HFA，按 `[2 x i64]` 使用 `x0`、`x1`，与 Clang C ABI 一致"
+        "after": "按非 HFA 处理，以 `[2 x i64]` 使用 `x0`、`x1`，与 Clang C ABI 一致"
       }
     ],
     "guidance": [
@@ -123,7 +125,7 @@
   "analysis": {
     "issue_summary": "aarch64 Linux 上含 `VArray` 成员的 `@C struct` 未被识别为 HFA，C 函数按 AAPCS64 从 `d0..d2` 读取而仓颉按指针传递，数组审计组实测 `sum=1.5`（期望 7.5）；x86_64 正常。",
     "change_type_basis": "实现缺陷修正",
-    "behavior_summary": "PR #2673 修改 `src/CodeGen/CJNative/CJNativeCGCFFI.cpp` 的 `LinuxAarch64CJNativeCGCFFI::IsHomogeneousAggregate`：新增 `UnwrapNonZeroArrays` 递归展开嵌套 `llvm::ArrayType`，数组元素为同类型浮点且总成员数 1–4 时判为 HFA；结构体字段中的零长度数组直接返回非 HFA。`MacAArch64CJNativeCGCFFI` 复用同一分类器，参数与返回值入口同步生效。PR #3048 只新增 `foreign011.cj` 与 `hfa_varray.c`/`.cj` 回归用例，不改变产品行为。",
+    "behavior_summary": "PR #2673 修改 `src/CodeGen/CJNative/CJNativeCGCFFI.cpp` 的 `LinuxAarch64CJNativeCGCFFI::IsHomogeneousAggregate`：新增 `UnwrapNonZeroArrays` 递归展开嵌套 `llvm::ArrayType`，数组元素为同类型浮点且总成员数 1–4 时判为 HFA；结构体字段中的零长度数组直接返回非 HFA。`MacAArch64CJNativeCGCFFI` 复用同一分类器，参数与返回值入口同步生效。仅在 Linux AArch64 实测验证，macOS arm64 共用实现、尚未单独运行验证。PR #3048 只新增 `foreign011.cj` 与 `hfa_varray.c`/`.cj` 回归用例，不改变产品行为。",
     "pr_roles": [
       {
         "url": "https://gitcode.com/Cangjie/cangjie_compiler/merge_requests/2673",

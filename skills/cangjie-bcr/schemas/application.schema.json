@@ -269,7 +269,7 @@
     "reason_necessity": {
       "type": "object",
       "additionalProperties": false,
-      "description": "变更原因及必要性：结构化必填，防止要点偏离；变更原因只描述问题本身与不修复的影响",
+      "description": "变更原因及必要性：结构化必填，从用户视角简明概述问题与直接影响；技术原理、测试数值与未验证平台备注放到二选一与适配指导",
       "required": [
         "problem",
         "impact_if_unchanged",
@@ -280,12 +280,12 @@
         "problem": {
           "type": "string",
           "minLength": 1,
-          "description": "问题是什么：现象、触发条件、机制；只写问题本身，不写谁发现/提交 issue 等发现活动，也不写修复方案或改动动作"
+          "description": "从用户/开发者视角简明描述什么场景下出现什么错误；不写发现活动、修复方案，不展开编译器/内部实现原理、寄存器/内部类名、具体测试数值、优化级别矩阵或未验证平台备注"
         },
         "impact_if_unchanged": {
           "type": "string",
           "minLength": 1,
-          "description": "不修复有什么影响：错误结果、与标准/其他语言的 ABI 或互操作不兼容、受阻场景"
+          "description": "一句话说明不修复对用户的直接后果（错误结果、互操作不兼容、受阻场景），不重复 problem 已写的前提与平台清单"
         },
         "necessity_level": {
           "enum": ["0", "1", "2", "3", "4"],
@@ -310,7 +310,7 @@
         "label": "变更原因及必要性",
         "reason_label": "变更原因",
         "parts": ["problem", "impact_if_unchanged"],
-        "hint": "problem 与 impact_if_unchanged 渲染为【变更原因】：problem；impact_if_unchanged。"
+        "hint": "problem 与 impact_if_unchanged 渲染为【变更原因】：problem；impact_if_unchanged。两段建议合计 ≤ 150 字符，保持单行无换行、无代码块（去尾标点后合计超过 160 字符或含换行/代码块触发校验 warning）；技术原理与细节放到二选一与适配指导。"
       }
     },
     "incompatibility_response": {
@@ -383,7 +383,12 @@
               "title": { "type": "string", "minLength": 1 },
               "language": { "type": "string", "minLength": 1 },
               "code": { "type": "string", "minLength": 1 },
-              "note": { "type": "string" }
+              "note": { "type": "string" },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "description": "示例来源（如 issue 复现片段或 PR 测试文件路径）；不渲染到申请表"
+              }
             }
           }
         },
@@ -398,7 +403,12 @@
               "scenario": { "type": "string", "minLength": 1 },
               "phase": { "enum": ["编译", "运行", "编译&运行"] },
               "before": { "type": "string", "minLength": 1 },
-              "after": { "type": "string", "minLength": 1 }
+              "after": { "type": "string", "minLength": 1 },
+              "context": {
+                "type": "string",
+                "minLength": 1,
+                "description": "before/after 的共同前提（如命令、target、包名、优化级别或运行环境）；不渲染到申请表"
+              }
             }
           }
         },

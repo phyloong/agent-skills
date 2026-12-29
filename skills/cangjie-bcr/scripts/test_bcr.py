@@ -647,14 +647,38 @@ def test_validate_and_render_example():
     check_true("renders behavior table", "| 场景 | 阶段 | 变更前 | 变更后 |" in rendered)
     check_true("renders two points", "1. 不兼容点：" in rendered and "2. 不兼容点：" in rendered)
     expected_reason = (
-        "【变更原因】：aarch64 Linux/macOS arm64 上，含 VArray 成员的 @C struct 未被识别为同质浮点聚合（HFA），"
-        "C FFI 按指针而非浮点寄存器传参，C 侧按 AAPCS64 读取到错误参数"
-        "（仅含 VArray<Float64, $3> 的结构体时 sum 结果为 1.5，期望 7.5）；"
-        "同时含零长度数组字段的结构体被跳过零长度字段并误判为 HFA，与 Clang C ABI 不一致；"
-        "aarch64 Linux/macOS arm64 上通过 C FFI 按值传递或返回含浮点 VArray 的 @C struct 持续得到错误结果，"
-        "且与 C 代码 ABI 不兼容；含零长度数组字段的结构体仍与 Clang 约定不一致，两端混用时出现寄存器约定不匹配。"
+        "【变更原因】：在 aarch64 Linux 和 macOS arm64 上，通过 C FFI 按值传递或返回含浮点 VArray 或零长度数组字段的 @C struct 时，"
+        "仓颉侧与 C 侧调用约定不一致；受影响场景会持续产生错误结果，无法与 Clang/GCC 编译的 C 代码正确互操作。"
     )
     check_true("renders structured reason line", expected_reason in rendered, rendered)
+    check_true(
+        "example reason within 150 chars",
+        len(app["reason_necessity"]["problem"]) + len(app["reason_necessity"]["impact_if_unchanged"]) <= 150,
+    )
+    check_true(
+        "example source/context not rendered",
+        "PR #3048 hfa_varray.cj" not in rendered
+        and "cjc --target aarch64-linux-gnu（默认包 default）" not in rendered,
+    )
+    check_true(
+        "example behavior_summary marks unverified platform",
+        "macOS arm64" in app["analysis"]["behavior_summary"]
+        and "尚未单独运行验证" in app["analysis"]["behavior_summary"],
+    )
+    check_true(
+        "example omits internal C++ helper name in adaptation_guide",
+        "UnwrapNonZeroArrays" not in rendered.split("### 适配指导", 1)[1],
+    )
+    check_true(
+        "example has no reason_necessity length/format warning",
+        not any("reason_necessity" in w for w in warnings),
+        str(warnings),
+    )
+    check_true(
+        "example has no record package mismatch warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
     check_true("reason omits discovery activity", "数组审计组" not in rendered and "issue #1483" not in rendered)
     check_true(
         "renders breaking response sections",
@@ -960,6 +984,118 @@ def test_reason_necessity_contract():
     )
     check_true("necessity_rationale not rendered", "不该渲染的依据文本" not in rendered, rendered)
 
+    # Conciseness / formatting warnings for reason_necessity.
+    concise_app = copy.deepcopy(base)
+    concise_app["reason_necessity"]["problem"] = "调用某 API 时参数传递错误"
+    concise_app["reason_necessity"]["impact_if_unchanged"] = "导致跨语言调用结果不正确"
+    concise_errors, concise_warnings = bcr.validate_application(concise_app, schema=schema)
+    check("concise reason validates", concise_errors, [])
+    check_true(
+        "concise reason emits no reason_necessity warning",
+        not any("reason_necessity" in w for w in concise_warnings),
+        str(concise_warnings),
+    )
+
+    long_app = copy.deepcopy(base)
+    long_app["reason_necessity"]["problem"] = "长问题" * 40
+    long_app["reason_necessity"]["impact_if_unchanged"] = "长影响" * 20
+    long_errors, long_warnings = bcr.validate_application(long_app, schema=schema)
+    check("overlong reason still passes without errors", long_errors, [])
+    check_true(
+        "overlong reason emits length warning",
+        any("reason_necessity 合并后较长" in w for w in long_warnings),
+        str(long_warnings),
+    )
+
+    multiline_app = copy.deepcopy(base)
+    multiline_app["reason_necessity"]["problem"] = "第一行问题\n第二行细节"
+    ml_errors, ml_warnings = bcr.validate_application(multiline_app, schema=schema)
+    check("multiline reason still passes without errors", ml_errors, [])
+    check_true(
+        "multiline reason emits single-line warning",
+        any("不要包含换行或代码块" in w for w in ml_warnings),
+        str(ml_warnings),
+    )
+
+    fence_app = copy.deepcopy(base)
+    fence_app["reason_necessity"]["impact_if_unchanged"] = "影响包含 ```code``` 片段"
+    fence_errors, fence_warnings = bcr.validate_application(fence_app, schema=schema)
+    check("fenced reason still passes without errors", fence_errors, [])
+    check_true(
+        "fenced reason emits single-line/fence warning",
+        any("不要包含换行或代码块" in w for w in fence_warnings),
+        str(fence_warnings),
+    )
+
+    cr_app = copy.deepcopy(base)
+    cr_app["reason_necessity"]["problem"] = "第一行问题\r第二行细节"
+    cr_errors, cr_warnings = bcr.validate_application(cr_app, schema=schema)
+    check("cr-only reason still passes without errors", cr_errors, [])
+    check_true(
+        "cr-only reason emits single-line warning",
+        any("不要包含换行或代码块" in w for w in cr_warnings),
+        str(cr_warnings),
+    )
+
+    tilde_app = copy.deepcopy(base)
+    tilde_app["reason_necessity"]["problem"] = "影响包含 ~~~code~~~ 片段"
+    tilde_errors, tilde_warnings = bcr.validate_application(tilde_app, schema=schema)
+    check("tilde fence reason still passes without errors", tilde_errors, [])
+    check_true(
+        "tilde fence reason emits single-line/fence warning",
+        any("不要包含换行或代码块" in w for w in tilde_warnings),
+        str(tilde_warnings),
+    )
+
+    exact160 = copy.deepcopy(base)
+    exact160["reason_necessity"]["problem"] = "问" * 100 + " 。"
+    exact160["reason_necessity"]["impact_if_unchanged"] = "影" * 60 + "； "
+    e160, w160 = bcr.validate_application(exact160, schema=schema)
+    check("exact 160 chars after trim passes", e160, [])
+    check_true(
+        "exact 160 chars emits no length warning",
+        not any("reason_necessity 合并后较长" in w for w in w160),
+        str(w160),
+    )
+    r160 = bcr.render_application(exact160, schema)
+    check_true(
+        "trailing space before punctuation stripped on render",
+        f"【变更原因】：{'问' * 100}；{'影' * 60}。" in r160,
+    )
+
+    over161 = copy.deepcopy(base)
+    over161["reason_necessity"]["problem"] = "问" * 101
+    over161["reason_necessity"]["impact_if_unchanged"] = "影" * 60
+    e161, w161 = bcr.validate_application(over161, schema=schema)
+    check("161 chars still passes without errors", e161, [])
+    check_true(
+        "161 chars emits length warning",
+        any("reason_necessity 合并后较长（161 字符）" in w for w in w161),
+        str(w161),
+    )
+
+    punct_only = copy.deepcopy(base)
+    punct_only["reason_necessity"]["problem"] = "。。。"
+    pe, _ = bcr.validate_application(punct_only, schema=schema)
+    check_true(
+        "punctuation-only problem rejected",
+        any("reason_necessity.problem" in e and "标点" in e for e in pe),
+        str(pe),
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        over_path = Path(tmp) / "over_reason.json"
+        over_path.write_text(json.dumps(over161, ensure_ascii=False), encoding="utf-8")
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            rc = bcr.main(["validate", str(over_path), "--strict"])
+        check("overlong reason fails validate --strict with exit 3", rc, 3)
+        check_true(
+            "overlong reason strict output mentions length warning",
+            "reason_necessity 合并后较长" in out_buf.getvalue(),
+            out_buf.getvalue(),
+        )
+
 
 def test_change_type_detail_rules():
     section("change_type_detail depends on change_type")
@@ -1127,6 +1263,58 @@ def test_schema_contract():
     check_true(
         "latest_candidate allows candidate or null",
         isinstance(conc_schema["properties"]["latest_candidate"].get("anyOf"), list),
+    )
+    pr_item_schema = evidence_schema["properties"]["pr_family"]["items"]
+    check_true(
+        "evidence pr_family keeps diff_files optional for 1.0 compat",
+        "diff_files" in pr_item_schema["properties"]
+        and "diff_files" not in pr_item_schema["required"],
+        str(pr_item_schema["required"]),
+    )
+    check(
+        "evidence pr_family changed_files remains integer",
+        pr_item_schema["properties"]["changed_files"]["type"],
+        "integer",
+    )
+    check(
+        "evidence pr_family diff_files is non-empty string array",
+        (
+            pr_item_schema["properties"]["diff_files"]["type"],
+            pr_item_schema["properties"]["diff_files"]["items"]["type"],
+            pr_item_schema["properties"]["diff_files"]["items"].get("minLength"),
+        ),
+        ("array", "string", 1),
+    )
+    legacy_ev = bcr.collect(
+        bcr.parse_target("https://gitcode.com/Cangjie/cangjie_compiler/pull/2673"),
+        runner=FakeRunner(_responses_for_pr_family()),
+    )
+    for pr_item in legacy_ev["pr_family"]:
+        pr_item.pop("diff_files", None)
+    check(
+        "legacy 1.0 evidence without diff_files passes schema",
+        bcr.schema_errors(legacy_ev, evidence_schema),
+        [],
+    )
+    bad_ev = copy.deepcopy(legacy_ev)
+    bad_ev["pr_family"][0]["diff_files"] = [""]
+    check_true(
+        "evidence diff_files rejects empty string item",
+        any("diff_files[1]" in e for e in bcr.schema_errors(bad_ev, evidence_schema)),
+        str(bcr.schema_errors(bad_ev, evidence_schema)),
+    )
+    guide_props = props["adaptation_guide"]["properties"]
+    check_true(
+        "examples supports optional source",
+        "source" in guide_props["examples"]["items"]["properties"]
+        and "source" not in guide_props["examples"]["items"]["required"],
+        str(guide_props["examples"]["items"]),
+    )
+    check_true(
+        "behavior_changes supports optional context",
+        "context" in guide_props["behavior_changes"]["items"]["properties"]
+        and "context" not in guide_props["behavior_changes"]["items"]["required"],
+        str(guide_props["behavior_changes"]["items"]),
     )
 
 
@@ -2385,6 +2573,396 @@ def test_workspace_output_dir():
         check_true("workdir CLI creates path", reported.is_dir())
 
 
+def test_adaptation_trace_fields_and_ir_pkg_warnings():
+    section("adaptation optional source/context and record.<pkg> warnings")
+    schema = bcr.load_schema()
+    base = _load_example()
+
+    with_trace = copy.deepcopy(base)
+    with_trace["adaptation_guide"]["examples"][0]["source"] = "PR #3048 trace-source-marker.cj"
+    with_trace["adaptation_guide"]["behavior_changes"][0]["context"] = "trace-context-marker --target aarch64-linux-gnu"
+    errors, warnings = bcr.validate_application(with_trace, schema=schema)
+    check("optional source/context validate", errors, [])
+    check_true(
+        "optional source/context emit no extra package warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+    rendered = bcr.render_application(with_trace, schema)
+    check_true("source not rendered", "trace-source-marker.cj" not in rendered)
+    check_true("context not rendered", "trace-context-marker --target aarch64-linux-gnu" not in rendered)
+
+    blank_source = copy.deepcopy(base)
+    blank_source["adaptation_guide"]["examples"][0]["source"] = "   "
+    errors, _ = bcr.validate_application(blank_source, schema=schema)
+    check_true(
+        "blank examples.source rejected",
+        any("examples[1].source" in e and "空白" in e for e in errors),
+        str(errors),
+    )
+
+    blank_context = copy.deepcopy(base)
+    blank_context["adaptation_guide"]["behavior_changes"][0]["context"] = "   "
+    errors, _ = bcr.validate_application(blank_context, schema=schema)
+    check_true(
+        "blank behavior_changes.context rejected",
+        any("behavior_changes[1].context" in e and "空白" in e for e in errors),
+        str(errors),
+    )
+
+    for bad_label, mutator, expected_key in (
+        ("empty source", lambda a: a["adaptation_guide"]["examples"][0].update({"source": ""}), "examples[1].source"),
+        ("non-string source", lambda a: a["adaptation_guide"]["examples"][0].update({"source": 123}), "examples[1].source"),
+        ("extra example prop", lambda a: a["adaptation_guide"]["examples"][0].update({"extra": "x"}), "examples[1].extra"),
+        ("empty context", lambda a: a["adaptation_guide"]["behavior_changes"][0].update({"context": ""}), "behavior_changes[1].context"),
+        ("non-string context", lambda a: a["adaptation_guide"]["behavior_changes"][0].update({"context": 123}), "behavior_changes[1].context"),
+        ("extra change prop", lambda a: a["adaptation_guide"]["behavior_changes"][0].update({"extra": "x"}), "behavior_changes[1].extra"),
+    ):
+        bad = copy.deepcopy(base)
+        mutator(bad)
+        bad_errors, _ = bcr.validate_application(bad, schema=schema)
+        check_true(
+            f"{bad_label} rejected",
+            any(expected_key in e for e in bad_errors),
+            str(bad_errors),
+        )
+
+    non_ir = copy.deepcopy(base)
+    non_ir["adaptation_guide"]["examples"] = [
+        {"title": "demo", "language": "cangjie", "code": "struct Record { var field: Int64 = 0 }"}
+    ]
+    non_ir["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "field",
+            "phase": "编译",
+            "before": "访问 record.field: 编译通过",
+            "after": "访问 record.name: 编译报错",
+        }
+    ]
+    errors, warnings = bcr.validate_application(non_ir, schema=schema)
+    check("non-IR record.field text passes", errors, [])
+    check_true(
+        "non-IR record.field emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    stdlib_ir = copy.deepcopy(non_ir)
+    stdlib_ir["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "stdlib",
+            "phase": "编译",
+            "before": 'call void @f(%"record.std.core:String"* ...)',
+            "after": 'call void @f(%"record.stdx.encoding:Json"* ...)',
+        }
+    ]
+    errors, warnings = bcr.validate_application(stdlib_ir, schema=schema)
+    check("stdlib/stdx IR passes", errors, [])
+    check_true(
+        "stdlib/stdx IR emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    import_ir = copy.deepcopy(non_ir)
+    import_ir["adaptation_guide"]["examples"] = [
+        {"title": "imp", "language": "cj", "code": "import mylib.sub.*\n\nmain() {}"}
+    ]
+    import_ir["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "imp",
+            "phase": "编译",
+            "before": 'call void @f(%"record.mylib.sub:Foo"* ...)',
+            "after": 'call void @f(%"record.mylib.sub:Foo"* ...)',
+        }
+    ]
+    errors, warnings = bcr.validate_application(import_ir, schema=schema)
+    check("imported package IR passes", errors, [])
+    check_true(
+        "imported package emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    macro_pkg = copy.deepcopy(non_ir)
+    macro_pkg["adaptation_guide"]["examples"] = [
+        {"title": "macro", "language": "Cangjie", "code": "macro package my_macro\n\npublic macro M(x: Int64) { x }"}
+    ]
+    macro_pkg["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "macro",
+            "phase": "编译",
+            "before": '%"record.my_macro:Foo"*',
+            "after": '%"record.my_macro:Foo"*',
+        }
+    ]
+    errors, warnings = bcr.validate_application(macro_pkg, schema=schema)
+    check("macro package matches record.my_macro", errors, [])
+    check_true(
+        "macro package emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    pub_macro_pkg = copy.deepcopy(macro_pkg)
+    pub_macro_pkg["adaptation_guide"]["examples"][0]["code"] = (
+        "public macro package a.b\n\npublic macro M(x: Int64) { x }"
+    )
+    pub_macro_pkg["adaptation_guide"]["behavior_changes"][0]["before"] = '%"record.a.b:Foo"*'
+    pub_macro_pkg["adaptation_guide"]["behavior_changes"][0]["after"] = '%"record.a.b:Foo"*'
+    errors, warnings = bcr.validate_application(pub_macro_pkg, schema=schema)
+    check("public macro package a.b matches", errors, [])
+    check_true(
+        "public macro package a.b emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    commented_pkg = copy.deepcopy(non_ir)
+    commented_pkg["adaptation_guide"]["examples"] = [
+        {
+            "title": "comments",
+            "language": "cangjie",
+            "code": (
+                "// package fake1\n"
+                "/* outer /* nested */\npackage fake2\n*/\n"
+                'let s = """\npackage fake3\n"""\n'
+                'let r1 = #"\nsay "hi\npackage fake4\n"#\n'
+                "let r2 = '''\npackage fake5\n'''\n"
+                'let ch = r\'"\'\n'
+                "@C\nstruct Foo { var x: Int64 = 0 }"
+            ),
+        }
+    ]
+    commented_pkg["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "default",
+            "phase": "编译",
+            "before": '%"record.default:Foo"*',
+            "after": '%"record.default:Foo"*',
+        }
+    ]
+    errors, warnings = bcr.validate_application(commented_pkg, schema=schema)
+    check("commented/string package lines ignored", errors, [])
+    check_true(
+        "commented/string package emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    check(
+        "raw string/rune/group import/private import extraction",
+        bcr._extract_cj_example_packages(
+            'let s = #"\nsay "hi\npackage fake\n"#\n'
+            "let c = r'\"'\n"
+            "package `real_pkg`\n"
+            "private import foo.bar.*\n"
+            "import {a.b.C, d.e.*}\n"
+        ),
+        {"real_pkg", "foo", "foo.bar", "a", "a.b", "a.b.C", "d", "d.e"},
+    )
+    check(
+        "one-sided backtick package not matched",
+        bcr._extract_cj_example_packages("package `foo.bar\n"),
+        {"default"},
+    )
+
+    before_only_ir = copy.deepcopy(non_ir)
+    before_only_ir["adaptation_guide"]["examples"] = [
+        {"title": "demo", "language": "cangjie", "code": "@C\nstruct Foo { var x: Int64 = 0 }"}
+    ]
+    before_only_ir["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "Foo",
+            "phase": "编译",
+            "before": '%"record.default:Foo"*',
+            "after": "[3 x double]",
+        }
+    ]
+    errors, warnings = bcr.validate_application(before_only_ir, schema=schema)
+    check("before-only record IR passes", errors, [])
+    check_true(
+        "before-only record IR emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    diff_pkg = copy.deepcopy(base)
+    diff_pkg["adaptation_guide"]["behavior_changes"][0]["before"] = '%"record.default:Foo"*'
+    diff_pkg["adaptation_guide"]["behavior_changes"][0]["after"] = '%"record.test:Foo"*'
+    errors, warnings = bcr.validate_application(diff_pkg, schema=schema)
+    check("different before/after pkg passes without errors", errors, [])
+    check_true(
+        "different before/after pkg warns",
+        any("before 与 after 使用了不同的包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    implicit_default_mismatch = copy.deepcopy(base)
+    implicit_default_mismatch["adaptation_guide"]["examples"] = [
+        {"title": "demo", "language": "cangjie", "code": "@C\nstruct Foo { var x: Int64 = 0 }"}
+    ]
+    implicit_default_mismatch["adaptation_guide"]["behavior_changes"] = [
+        {
+            "scenario": "Foo",
+            "phase": "编译",
+            "before": 'call void @f(%"record.test:Foo"* ...)',
+            "after": 'call void @f(%"record.test:Foo"* ...)',
+        }
+    ]
+    errors, warnings = bcr.validate_application(implicit_default_mismatch, schema=schema)
+    check("implicit default vs test pkg passes without errors", errors, [])
+    check_true(
+        "implicit default vs test pkg warns",
+        any("行为对比表 IR 中的包前缀" in w and "test" in w for w in warnings),
+        str(warnings),
+    )
+
+    explicit_test_match = copy.deepcopy(implicit_default_mismatch)
+    explicit_test_match["adaptation_guide"]["examples"][0]["code"] = (
+        "package test\n\n@C\nstruct Foo { var x: Int64 = 0 }"
+    )
+    errors, warnings = bcr.validate_application(explicit_test_match, schema=schema)
+    check("explicit package test matches record.test", errors, [])
+    check_true(
+        "explicit package test emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+    default_match = copy.deepcopy(implicit_default_mismatch)
+    default_match["adaptation_guide"]["behavior_changes"][0]["before"] = 'call void @f(%"record.default:Foo"* ...)'
+    default_match["adaptation_guide"]["behavior_changes"][0]["after"] = 'call void @f(%"record.default:Foo"* ...)'
+    errors, warnings = bcr.validate_application(default_match, schema=schema)
+    check("implicit default matches record.default", errors, [])
+    check_true(
+        "implicit default emits no pkg warning",
+        not any("包前缀" in w for w in warnings),
+        str(warnings),
+    )
+
+
+def test_parse_diff_files_and_collect():
+    section("parse_diff_files and pr_family[].diff_files")
+    git_diff = "\n".join(
+        [
+            "diff --git a/src/a.cpp b/src/a.cpp",
+            "--- a/src/a.cpp",
+            "+++ b/src/a.cpp",
+            "diff --git a/old/name.cj b/new/name.cj",
+            "similarity index 90%",
+            "rename from old/name.cj",
+            "rename to new/name.cj",
+            "diff --git a/dir with space/f.txt b/dir with space/f.txt",
+            "new file mode 100644",
+            "--- /dev/null",
+            "+++ b/dir with space/f.txt",
+            "diff --git a/old name.cj b/new name.cj",
+            "similarity index 88%",
+            "rename from old name.cj",
+            "rename to new name.cj",
+            'diff --git "a/\\344\\270\\255\\346\\226\\207.cj" "b/\\344\\270\\255\\346\\226\\207.cj"',
+            'diff --git "a/a\\"b.cj" "b/a\\"b.cj"',
+            "diff --git a/img/logo.png b/img/logo.png",
+            "Binary files /dev/null and b/img/logo.png differ",
+            "diff --git a/src/a.cpp b/src/a.cpp",
+            "diff --git a/deleted file.txt b/deleted file.txt",
+            "deleted file mode 100644",
+            "--- a/deleted file.txt",
+            "+++ /dev/null",
+        ]
+    )
+    check(
+        "parse_diff_files git headers dedup ordered",
+        bcr.parse_diff_files(git_diff),
+        [
+            "src/a.cpp",
+            "new/name.cj",
+            "dir with space/f.txt",
+            "new name.cj",
+            "中文.cj",
+            'a"b.cj',
+            "img/logo.png",
+            "deleted file.txt",
+        ],
+    )
+    check(
+        "parse_diff_files handles CRLF and header-only space path",
+        bcr.parse_diff_files(
+            "diff --git a/my dir/only mode.cj b/my dir/only mode.cj\r\nold mode 100644\r\nnew mode 100755\r\n"
+        ),
+        ["my dir/only mode.cj"],
+    )
+
+    plus_only = "\n".join(
+        [
+            "--- a/foo.cj\t2026-12-28 10:00:00 +0800",
+            "+++ b/foo.cj\t2026-12-28 10:00:00 +0800",
+            "@@ -1,5 +1,5 @@",
+            "--- a/fake.cj",
+            "+++ b/fake.cj",
+            "--- a/fake_del.cj",
+            "+++ /dev/null",
+            "--- /dev/null",
+            "+++ b/fake_add.cj",
+            " ctx",
+            " ctx2",
+            "--- /dev/null",
+            "+++ b/bar.cj",
+            "--- a/gone.cj",
+            "+++ /dev/null",
+            "--- /dev/null",
+            '+++ "b/with space/baz.cj"',
+        ]
+    )
+    check(
+        "parse_diff_files fallback paired headers ignores hunk pairs",
+        bcr.parse_diff_files(plus_only),
+        ["foo.cj", "bar.cj", "gone.cj", "with space/baz.cj"],
+    )
+    check(
+        "parse_diff_files invalid octal escape does not crash",
+        bcr.parse_diff_files(
+            'diff --git "a/\\400.cj" "b/\\400.cj"\nold mode 100644\nnew mode 100755\n'
+        ),
+        ["\\400.cj"],
+    )
+    check("parse_diff_files no headers", bcr.parse_diff_files("plain text diff"), [])
+    check("parse_diff_files empty and None", (bcr.parse_diff_files(""), bcr.parse_diff_files(None)), ([], []))
+
+    responses = _responses_for_pr_family()
+    responses["pr diff 2673 -R Cangjie/cangjie_compiler"] = (
+        0,
+        "diff --git a/src/CodeGen/CJNative/CJNativeCGCFFI.cpp b/src/CodeGen/CJNative/CJNativeCGCFFI.cpp\n+ IsHomogeneousAggregate",
+        "",
+    )
+    responses["pr diff 3048 -R Cangjie/cangjie_test"] = (
+        0,
+        "diff --git a/testsuites/LLT/foreign011.cj b/testsuites/LLT/foreign011.cj\n+ foreign011.cj",
+        "",
+    )
+    evidence = bcr.collect(
+        bcr.parse_target("https://gitcode.com/Cangjie/cangjie_compiler/pull/2673"),
+        runner=FakeRunner(responses),
+    )
+    check(
+        "collect extracts diff_files for compiler PR",
+        evidence["pr_family"][0]["diff_files"],
+        ["src/CodeGen/CJNative/CJNativeCGCFFI.cpp"],
+    )
+    check(
+        "collect extracts diff_files for test PR",
+        evidence["pr_family"][1]["diff_files"],
+        ["testsuites/LLT/foreign011.cj"],
+    )
+    check_true(
+        "collect preserves changed_files as integer",
+        type(evidence["pr_family"][0]["changed_files"]) is int,
+    )
+    evidence_schema = json.loads(bcr.EVIDENCE_SCHEMA.read_text(encoding="utf-8"))
+    check("collect with diff_files matches schema", bcr.schema_errors(evidence, evidence_schema), [])
+
+
 def main() -> int:
     test_parse_target()
     test_conclusion_candidates()
@@ -2408,6 +2986,8 @@ def main() -> int:
     test_validate_schema_nested_violations()
     test_evidence_guardrails()
     test_reason_necessity_contract()
+    test_adaptation_trace_fields_and_ir_pkg_warnings()
+    test_parse_diff_files_and_collect()
     test_change_type_detail_rules()
     test_schema_contract()
     test_schema_errors_generic()
